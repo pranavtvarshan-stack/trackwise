@@ -4,6 +4,9 @@ import {
   Download, 
   Upload, 
   Bell, 
+  Eye,
+  EyeOff,
+  Zap,
   Sun,
   Moon,
   RefreshCw,
@@ -13,6 +16,7 @@ import {
   LogOut,
   FileSpreadsheet
 } from 'lucide-react';
+import { format } from 'date-fns';
 import { useExpense } from '../../context/ExpenseContext';
 import { useGoogleAuth } from '../../context/GoogleAuthContext';
 import { Brand } from './Brand';
@@ -20,19 +24,22 @@ import { Brand } from './Brand';
 interface HeaderProps {
   title: string;
   onOpenAddModal: () => void;
+  onOpenQuickEntry: () => void;
   onNavigateToTab: (tab: string) => void;
   onOpenCsvModal: () => void;
   onManualSync: () => Promise<boolean>;
 }
 
-export const Header: React.FC<HeaderProps> = ({ title, onOpenAddModal, onNavigateToTab, onOpenCsvModal, onManualSync }) => {
+export const Header: React.FC<HeaderProps> = ({ title, onOpenAddModal, onOpenQuickEntry, onNavigateToTab, onOpenCsvModal, onManualSync }) => {
   const { 
     recurring, 
     exportJSON, 
     exportCSV, 
     importJSON,
     isDark,
-    toggleTheme
+    toggleTheme,
+    settings,
+    updateSettings
   } = useExpense();
 
   const {
@@ -55,8 +62,10 @@ export const Header: React.FC<HeaderProps> = ({ title, onOpenAddModal, onNavigat
   }, [user?.picture]);
 
   // Check how many recurring bills are due today or overdue
-  const today = new Date().toISOString().split('T')[0];
+  const today = format(new Date(), 'yyyy-MM-dd');
   const dueRecurring = recurring.filter(r => r.active && r.nextDueDate <= today);
+
+  const hasSyncProblem = user !== null && (isTokenExpired || syncInfo.syncState === 'token_expired' || syncInfo.syncState === 'error');
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -104,10 +113,10 @@ export const Header: React.FC<HeaderProps> = ({ title, onOpenAddModal, onNavigat
             {/* Currency Indicator */}
             <div 
               className="hidden sm:flex items-center gap-1 px-1 text-fg-muted text-xs font-semibold select-none"
-              title="Default Currency: Indian Rupee (₹ INR)"
+              title={`Currency: ${settings.currency.name}`}
             >
-              <span>₹</span>
-              <span className="tracking-wide">INR</span>
+              {settings.currency.symbol !== settings.currency.code && <span>{settings.currency.symbol}</span>}
+              <span className="tracking-wide">{settings.currency.code}</span>
             </div>
 
             {/* Google Sheets Sync Pill / Indicator */}
@@ -125,7 +134,7 @@ export const Header: React.FC<HeaderProps> = ({ title, onOpenAddModal, onNavigat
                     title="Google Token Expired. Tap to reconnect Google Sheets sync"
                   >
                     <AlertTriangle size={12} className="text-warn-text" />
-                    <span>Reconnect</span>
+                    <span className="max-[359px]:sr-only">Reconnect</span>
                   </button>
                 ) : syncInfo.syncState === 'error' ? (
                   <button
@@ -134,7 +143,7 @@ export const Header: React.FC<HeaderProps> = ({ title, onOpenAddModal, onNavigat
                     title={`${syncInfo.errorMessage || 'Google Sheets sync failed.'} Tap to try again.`}
                   >
                     <AlertTriangle size={12} />
-                    <span>Not synced</span>
+                    <span className="max-[359px]:sr-only">Not synced</span>
                   </button>
                 ) : !syncInfo.lastSyncedAt ? null : (
                   <div 
@@ -240,10 +249,25 @@ export const Header: React.FC<HeaderProps> = ({ title, onOpenAddModal, onNavigat
               </button>
             )}
 
-            {/* Dark / Light Mode Toggle Button */}
+            {/* Privacy: hide every amount */}
+            <button
+              onClick={() => updateSettings({ hideAmounts: !settings.hideAmounts })}
+              aria-pressed={Boolean(settings.hideAmounts)}
+              aria-label="Hide amounts"
+              title={settings.hideAmounts ? 'Show amounts' : 'Hide amounts'}
+              className={`inline-flex items-center justify-center flex-shrink-0 w-10 h-10 rounded-full border transition-colors ${
+                settings.hideAmounts
+                  ? 'bg-accent-soft border-accent-line text-accent-text'
+                  : 'bg-surface border-line text-fg-muted hover:text-fg hover:bg-muted'
+              }`}
+            >
+              {settings.hideAmounts ? <EyeOff size={17} aria-hidden="true" /> : <Eye size={17} aria-hidden="true" />}
+            </button>
+
+            {/* Dark / Light Mode Toggle Button. Settings has it too, so a sync problem takes its place on phones. */}
             <button
               onClick={toggleTheme}
-              className="inline-flex items-center justify-center flex-shrink-0 w-10 h-10 rounded-full bg-surface border border-line text-fg-muted hover:text-fg hover:bg-muted transition-colors"
+              className={`${hasSyncProblem ? 'hidden sm:inline-flex' : 'inline-flex'} items-center justify-center flex-shrink-0 w-10 h-10 rounded-full bg-surface border border-line text-fg-muted hover:text-fg hover:bg-muted transition-colors`}
               title={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
               aria-label="Toggle theme"
             >
@@ -337,6 +361,17 @@ export const Header: React.FC<HeaderProps> = ({ title, onOpenAddModal, onNavigat
                 className="hidden"
               />
             </div>
+
+            {/* Phones reach the same box through the add button */}
+            <button
+              onClick={onOpenQuickEntry}
+              className="btn btn-secondary hidden lg:inline-flex px-3 xl:px-4"
+              aria-label="Quick entry"
+              title="Type a few words or paste a bank message"
+            >
+              <Zap size={16} aria-hidden="true" />
+              <span className="hidden xl:inline">Quick entry</span>
+            </button>
 
             {/* Quick Add Button */}
             <button

@@ -8,14 +8,17 @@ interface BudgetModalProps {
   isOpen: boolean;
   onClose: () => void;
   budgetToEdit?: Budget | null;
+  /** Edits the cap on all spending instead of one category. */
+  isOverallCap?: boolean;
 }
 
 export const BudgetModal: React.FC<BudgetModalProps> = ({
   isOpen,
   onClose,
   budgetToEdit,
+  isOverallCap = false,
 }) => {
-  const { categories, budgets, addBudget, updateBudget, settings } = useExpense();
+  const { categories, budgets, addBudget, updateBudget, setOverallBudget, settings } = useExpense();
 
   const [categoryId, setCategoryId] = useState('');
   const [monthlyLimit, setMonthlyLimit] = useState('');
@@ -32,6 +35,7 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({
   const availableCategories = expenseCategories.filter((c) => !usedCategoryIds.has(c.id));
 
   useEffect(() => {
+    setError('');
     if (budgetToEdit) {
       setCategoryId(budgetToEdit.categoryId);
       setMonthlyLimit(budgetToEdit.monthlyLimit.toString());
@@ -55,7 +59,7 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({
     const limit = parseFloat(monthlyLimit);
     const threshold = parseInt(alertThreshold, 10);
 
-    if (!categoryId) {
+    if (!isOverallCap && !categoryId) {
       setError('Please select a category for this budget.');
       return;
     }
@@ -68,7 +72,9 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({
       return;
     }
 
-    if (budgetToEdit) {
+    if (isOverallCap) {
+      setOverallBudget({ monthlyLimit: limit, alertThresholdPercentage: threshold });
+    } else if (budgetToEdit) {
       updateBudget(budgetToEdit.id, {
         categoryId,
         monthlyLimit: limit,
@@ -90,7 +96,7 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({
       <div role="dialog" aria-modal="true" aria-labelledby="budgetModal-title" className="animate-sheet bg-surface rounded-t-3xl sm:rounded-2xl shadow-overlay max-w-md w-full overflow-hidden border border-line pb-safe sm:pb-0">
         <div className="flex items-center justify-between px-5 sm:px-6 py-3.5 sm:py-4 border-b border-line">
           <h2 id="budgetModal-title" className="text-lg sm:text-xl font-semibold text-fg">
-            {budgetToEdit ? 'Edit Budget' : 'Set Category Budget'}
+            {isOverallCap ? 'Overall Monthly Cap' : budgetToEdit ? 'Edit Budget' : 'Set Category Budget'}
           </h2>
           <button
             onClick={onClose}
@@ -108,6 +114,11 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({
             </div>
           )}
 
+          {isOverallCap ? (
+            <p className="text-sm text-fg-muted">
+              The most you want to spend in a month across every category, including those without a budget.
+            </p>
+          ) : (
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
               Category *
@@ -137,10 +148,11 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({
               </select>
             )}
           </div>
+          )}
 
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
-              Monthly Budget Limit ({settings.currency.symbol}) *
+              {isOverallCap ? 'Monthly Cap' : 'Monthly Budget Limit'} ({settings.currency.symbol}) *
             </label>
             <div className="relative">
               <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-fg-subtle font-semibold">
@@ -155,7 +167,7 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({
                   setMonthlyLimit(e.target.value);
                   setError('');
                 }}
-                className="w-full min-h-[44px] pl-9 pr-4 py-2 bg-surface border border-line-strong rounded-xl text-fg text-lg font-semibold outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
+                className={`w-full min-h-[44px] ${settings.currency.symbol.length > 1 ? 'pl-14' : 'pl-9'} pr-4 py-2 bg-surface border border-line-strong rounded-xl text-fg text-lg font-semibold outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle`}
                 required
               />
             </div>
@@ -180,6 +192,18 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({
           </div>
 
           <div className="pt-3 flex items-center justify-end gap-3 border-t border-line">
+            {isOverallCap && budgetToEdit && (
+              <button
+                type="button"
+                onClick={() => {
+                  setOverallBudget(null);
+                  onClose();
+                }}
+                className="btn text-expense-text hover:bg-expense-soft mr-auto"
+              >
+                Remove
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}
@@ -189,10 +213,10 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={availableCategories.length === 0 && !budgetToEdit}
+              disabled={!isOverallCap && availableCategories.length === 0 && !budgetToEdit}
               className="btn btn-primary"
             >
-              {budgetToEdit ? 'Save Budget' : 'Set Budget'}
+              {isOverallCap ? 'Save Cap' : budgetToEdit ? 'Save Budget' : 'Set Budget'}
             </button>
           </div>
         </form>

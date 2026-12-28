@@ -17,6 +17,9 @@ export const AccountForm: React.FC<AccountFormProps> = ({ account, onClose }) =>
   const [type, setType] = useState<AccountType>(account?.type ?? 'bank');
   const [openingBalance, setOpeningBalance] = useState(String(account?.openingBalance ?? ''));
   const [isDefault, setIsDefault] = useState(false);
+  const [creditLimit, setCreditLimit] = useState(String(account?.creditLimit ?? ''));
+  const [statementDay, setStatementDay] = useState(String(account?.statementDay ?? ''));
+  const [dueDay, setDueDay] = useState(String(account?.dueDay ?? ''));
   const [error, setError] = useState('');
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -28,7 +31,21 @@ export const AccountForm: React.FC<AccountFormProps> = ({ account, onClose }) =>
     if (accounts.some((a) => a.id !== account?.id && a.name.toLowerCase() === cleanName.toLowerCase())) {
       return setError(`You already have an account called "${cleanName}".`);
     }
-    const values = { name: cleanName, type, openingBalance: roundMoney(balance) };
+    const isCard = type === 'credit_card';
+    const optional = (value: string) => (isCard && value.trim() !== '' ? Number(value) : undefined);
+    const limit = optional(creditLimit);
+    const days = { statementDay: optional(statementDay), dueDay: optional(dueDay) };
+    if (limit !== undefined && !(limit > 0)) return setError('Enter the credit limit as a number above 0, or leave it empty.');
+    if (Object.values(days).some((d) => d !== undefined && !(Number.isInteger(d) && d >= 1 && d <= 31))) {
+      return setError('The statement day and due day must be between 1 and 31.');
+    }
+    const values = {
+      name: cleanName,
+      type,
+      openingBalance: roundMoney(balance),
+      creditLimit: limit === undefined ? undefined : roundMoney(limit),
+      ...days,
+    };
     if (account) updateAccount(account.id, values);
     else addAccount({ ...values, isDefault });
     onClose();
@@ -79,6 +96,48 @@ export const AccountForm: React.FC<AccountFormProps> = ({ account, onClose }) =>
               : 'What the account held before your first TrackWise entry.'}
           </p>
         </div>
+        {type === 'credit_card' && (
+          <fieldset className="p-3.5 rounded-2xl bg-muted border border-line space-y-3">
+            <legend className="sr-only">Card details, all optional</legend>
+            <div>
+              <label htmlFor="card-limit" className={LABEL_CLASS}>Credit limit ({settings.currency.symbol})</label>
+              <input
+                id="card-limit"
+                type="number"
+                step="any"
+                value={creditLimit}
+                onChange={(e) => setCreditLimit(e.target.value)}
+                placeholder="e.g. 100000"
+                className={FIELD_CLASS}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="card-statement" className={LABEL_CLASS}>Statement day</label>
+                <input
+                  id="card-statement"
+                  type="number"
+                  value={statementDay}
+                  onChange={(e) => setStatementDay(e.target.value)}
+                  placeholder="1 to 31"
+                  className={FIELD_CLASS}
+                />
+              </div>
+              <div>
+                <label htmlFor="card-due" className={LABEL_CLASS}>Due day</label>
+                <input
+                  id="card-due"
+                  type="number"
+                  value={dueDay}
+                  onChange={(e) => setDueDay(e.target.value)}
+                  placeholder="1 to 31"
+                  className={FIELD_CLASS}
+                />
+              </div>
+            </div>
+            <p className="text-xs text-fg-muted">Optional. Days of the month when the statement is made and the payment is due.</p>
+          </fieldset>
+        )}
         {!account && (
           <label className="flex items-center gap-2 text-xs font-semibold text-fg cursor-pointer">
             <input type="checkbox" checked={isDefault} onChange={(e) => setIsDefault(e.target.checked)} className="w-4 h-4" />

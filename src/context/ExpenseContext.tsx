@@ -3,18 +3,21 @@ import {
   Account,
   Transaction, 
   Category, 
+  CategoryRule,
   Budget, 
   RecurringTransaction, 
+  SavingsGoal,
   UserSettings, 
   FilterState,
   PaymentMethodItem,
   SyncDataset,
   SyncMeta
 } from '../types';
-import { getStoredSettings, saveSettings } from '../utils/storage';
+import { cleanSettings, getStoredSettings, saveSettings } from '../utils/storage';
 import { DB_BLOCKED_EVENT, GUEST_NAMESPACE, loadUserDataset, saveCollection } from '../utils/idbStorage';
 import { createBackup, downloadJson, restoreBackup } from '../utils/backup';
 import {
+  bump,
   computeAccountBalances,
   computeTotals,
   deleteAccountAndReassign,
@@ -28,6 +31,8 @@ import {
   sortAccounts,
   sumBalances
 } from '../utils/accounts';
+import { TransferConversion } from '../utils/csvImport';
+import { addTag, changeCategory, restoreDeleted, softDelete } from '../utils/bulkActions';
 import { DEFAULT_CATEGORIES, DEFAULT_PAYMENT_METHODS } from '../constants/defaults';
 import { mergeEntityCollections, mergeTransactions, receiptRevOf } from '../services/sheets/merge';
 import { useGoogleAuth } from './GoogleAuthContext';
@@ -40,21 +45,29 @@ import {
   subDays, 
   parseISO, 
   isWithinInterval,
-  addDays,
-  addWeeks,
-  addMonths,
-  addYears,
   format
 } from 'date-fns';
-import { normalizePaymentMethod } from '../utils/formatters';
+import { setAmountsHidden, setDateFormat, normalizePaymentMethod, roundMoney } from '../utils/formatters';
+import { ADJUSTMENT_CATEGORY, adjustmentTransaction } from '../utils/reconcile';
+import { isOverall, OVERALL_BUDGET_ID, OVERALL_CATEGORY } from '../utils/budgets';
+import { matchesAmountAndReceipt } from '../utils/filters';
+import { inCategory, paybackId, resolvePaybacks, Settlement, spendByCategory } from '../utils/shares';
+import { logCycles, skipCycles } from '../utils/recurring';
+
+type AccountDetails = Pick<Account, 'name' | 'type' | 'openingBalance' | 'creditLimit' | 'statementDay' | 'dueDay'>;
+
+type GoalDetails = Pick<SavingsGoal, 'name' | 'targetAmount' | 'currentAmount' | 'targetDate' | 'linkedAccountId'>;
 
 interface ExpenseContextType {
   // Active State (excludes soft-deleted tombstones for all UI views & calculations)
   transactions: Transaction[];
   categories: Category[];
   paymentMethods: PaymentMethodItem[];
-  budgets: Budget[];
+  rules: CategoryRule[];
+  budgets: Budget[]; // one per category; see overallBudget for the cap on everything
+  overallBudget: Budget | undefined;
   recurring: RecurringTransaction[];
+  goals: SavingsGoal[];
   accounts: Account[]; // includes archived accounts
   settings: UserSettings;
   filters: FilterState;
@@ -86,14 +99,31 @@ interface ExpenseContextType {
   // Actions - Transactions
   addTransaction: (data: Omit<Transaction, 'id' | 'createdAt'>) => void;
   addTransactions: (items: Omit<Transaction, 'id' | 'createdAt'>[]) => void;
+  /** Adds statement rows, and turns entries already in another account into transfers with this one. */
+  importTransactions: (items: Omit<Transaction, 'id' | 'createdAt'>[], conversions: TransferConversion[]) => void;
   updateTransaction: (id: string, data: Partial<Transaction>) => void;
   deleteTransaction: (id: string) => void;
+  /** Logs money a friend paid back. It changes the account balance but is not income. */
+  settleShare: (item: Settlement, payment: Pick<Transaction, 'amount' | 'accountId' | 'paymentMethod' | 'date'>) => void;
   /** Moves income and expenses to another account. Transfers are skipped. */
   moveToAccount: (ids: ReadonlySet<string>, accountId: string) => void;
 
+  // Actions - Many transactions at once. Each is one state update, so one save and one sync.
+  /** Skips transfers and rows the category does not fit. */
+  changeCategoryOf: (ids: ReadonlySet<string>, categoryId: string) => void;
+  addTagTo: (ids: ReadonlySet<string>, tag: string) => void;
+  /** Can be taken back with `undoDelete` until `dismissUndo`. */
+  deleteTransactions: (ids: ReadonlySet<string>) => void;
+  /** What the last bulk delete removed, while it can still be undone. */
+  undoableIds: ReadonlySet<string> | null;
+  undoDelete: () => void;
+  dismissUndo: () => void;
+
   // Actions - Accounts
-  addAccount: (data: Pick<Account, 'name' | 'type' | 'openingBalance' | 'isDefault'>) => void;
-  updateAccount: (id: string, data: Partial<Pick<Account, 'name' | 'type' | 'openingBalance' | 'isArchived'>>) => void;
+  addAccount: (data: AccountDetails & Pick<Account, 'isDefault'>) => void;
+  updateAccount: (id: string, data: Partial<AccountDetails & Pick<Account, 'isArchived'>>) => void;
+  /** Adds a transaction for the difference between the tracked and the actual balance. */
+  reconcileAccount: (id: string, actualBalance: number, date: string) => void;
   setDefaultAccount: (id: string) => void;
   /** Deletes an account after moving everything in it to another one. */
   deleteAccount: (id: string, reassignToId: string) => void;
@@ -102,6 +132,11 @@ interface ExpenseContextType {
   addCategory: (category: Omit<Category, 'id'>) => void;
   updateCategory: (id: string, data: Partial<Category>) => void;
   deleteCategory: (id: string) => boolean;
+
+  // Actions - Category rules
+  addRule: (data: Pick<CategoryRule, 'pattern' | 'categoryId'>) => void;
+  updateRule: (id: string, data: Partial<Pick<CategoryRule, 'pattern' | 'categoryId'>>) => void;
+  deleteRule: (id: string) => void;
 
   // Actions - Payment Methods
   addPaymentMethod: (pm: Omit<PaymentMethodItem, 'id'>) => void;
@@ -112,12 +147,23 @@ interface ExpenseContextType {
   addBudget: (budget: Omit<Budget, 'id'>) => void;
   updateBudget: (id: string, data: Partial<Budget>) => void;
   deleteBudget: (id: string) => void;
+  /** Sets the cap on all spending in a month. Null removes it. */
+  setOverallBudget: (data: Pick<Budget, 'monthlyLimit' | 'alertThresholdPercentage'> | null) => void;
+
+  // Actions - Savings goals
+  addGoal: (data: GoalDetails) => void;
+  updateGoal: (id: string, data: Partial<GoalDetails>) => void;
+  contributeToGoal: (id: string, amount: number) => void;
+  deleteGoal: (id: string) => void;
 
   // Actions - Recurring
   addRecurring: (recurring: Omit<RecurringTransaction, 'id'>) => void;
   updateRecurring: (id: string, data: Partial<RecurringTransaction>) => void;
   deleteRecurring: (id: string) => void;
-  processDueRecurring: () => number;
+  /** Logs one cycle of each item, or every overdue one. Returns how many transactions were added. */
+  logRecurring: (ids: readonly string[], mode: 'one' | 'all') => number;
+  /** Moves the due date on by one cycle without logging anything. */
+  skipRecurring: (id: string) => void;
 
   // Actions - Settings & Filters
   updateSettings: (data: Partial<UserSettings>) => void;
@@ -143,6 +189,7 @@ const defaultFilters: FilterState = {
   accountId: 'all',
   paymentMethod: 'all',
   type: 'all',
+  receipt: 'all',
   searchQuery: '',
   sortBy: 'date_desc',
 };
@@ -156,17 +203,7 @@ const generateId = (): string =>
 
 /** Applies changes to one record and marks it as the newest version. */
 function revise<T extends SyncMeta & { id: string }>(items: T[], id: string, changes: Partial<T>): T[] {
-  return items.map((item) =>
-    item.id === id
-      ? {
-          ...item,
-          ...changes,
-          rev: (item.rev || 1) + 1,
-          updatedAt: new Date().toISOString(),
-          syncStatus: 'pending' as const,
-        }
-      : item
-  );
+  return items.map((item) => (item.id === id ? bump(item, changes, new Date().toISOString()) : item));
 }
 
 const newMeta = () => ({
@@ -201,9 +238,15 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [rawBudgets, setRawBudgets] = useState<Budget[]>([]);
   const [rawRecurring, setRawRecurring] = useState<RecurringTransaction[]>([]);
   const [rawAccounts, setRawAccounts] = useState<Account[]>([]);
+  const [rawRules, setRawRules] = useState<CategoryRule[]>([]);
+  const [rawGoals, setRawGoals] = useState<SavingsGoal[]>([]);
   const [settings, setSettings] = useState<UserSettings>(getStoredSettings);
+  // Before the children draw their amounts and dates
+  setAmountsHidden(Boolean(settings.hideAmounts));
+  setDateFormat(settings.dateFormat);
   const [filters, setFilters] = useState<FilterState>(defaultFilters);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [undoableIds, setUndoableIds] = useState<ReadonlySet<string> | null>(null);
 
   const dataset = useMemo<SyncDataset>(
     () => ({
@@ -213,8 +256,10 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
       accounts: rawAccounts,
       categories: rawCategories,
       paymentMethods: rawPaymentMethods,
+      rules: rawRules,
+      goals: rawGoals,
     }),
-    [rawTransactions, rawBudgets, rawRecurring, rawAccounts, rawCategories, rawPaymentMethods]
+    [rawTransactions, rawBudgets, rawRecurring, rawAccounts, rawCategories, rawPaymentMethods, rawRules, rawGoals]
   );
 
   const setDataset = (data: SyncDataset) => {
@@ -224,21 +269,26 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setRawAccounts(data.accounts);
     setRawCategories(data.categories);
     setRawPaymentMethods(data.paymentMethods);
+    setRawRules(data.rules);
+    setRawGoals(data.goals);
   };
 
   // Active-only views (soft-deleted tombstones are strictly hidden from all UI views, charts, budgets & balance calculations)
   const accounts = useMemo(() => sortAccounts(rawAccounts.filter(a => !a.isDeleted)), [rawAccounts]);
   const transactions = useMemo(
-    () => resolveOrphanAccounts(rawTransactions.filter(tx => !tx.isDeleted), rawAccounts),
+    () => resolvePaybacks(resolveOrphanAccounts(rawTransactions.filter(tx => !tx.isDeleted), rawAccounts)),
     [rawTransactions, rawAccounts]
   );
-  const budgets = useMemo(() => rawBudgets.filter(b => !b.isDeleted), [rawBudgets]);
+  const budgets = useMemo(() => rawBudgets.filter(b => !b.isDeleted && !isOverall(b)), [rawBudgets]);
+  const overallBudget = useMemo(() => rawBudgets.find(b => !b.isDeleted && isOverall(b)), [rawBudgets]);
   const recurring = useMemo(
     () => resolveOrphanAccounts(rawRecurring.filter(r => !r.isDeleted), rawAccounts),
     [rawRecurring, rawAccounts]
   );
   const categories = useMemo(() => rawCategories.filter(c => !c.isDeleted), [rawCategories]);
   const paymentMethods = useMemo(() => rawPaymentMethods.filter(p => !p.isDeleted), [rawPaymentMethods]);
+  const rules = useMemo(() => rawRules.filter(r => !r.isDeleted), [rawRules]);
+  const goals = useMemo(() => rawGoals.filter(g => !g.isDeleted), [rawGoals]);
   const [isDark, setIsDark] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     const stored = getStoredSettings();
@@ -307,6 +357,7 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // Asynchronously load and isolate data per user email / guest in IndexedDB
   useEffect(() => {
+    setUndoableIds(null); // belongs to the previous user
     if (!hasSession) return;
     let isCurrent = true;
     const onBlocked = () =>
@@ -344,6 +395,8 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
   usePersistedCollection('accounts', rawAccounts, saveNamespace, reportSaveError);
   usePersistedCollection('categories', rawCategories, saveNamespace, reportSaveError);
   usePersistedCollection('paymentMethods', rawPaymentMethods, saveNamespace, reportSaveError);
+  usePersistedCollection('rules', rawRules, saveNamespace, reportSaveError);
+  usePersistedCollection('goals', rawGoals, saveNamespace, reportSaveError);
 
   // Merge rather than replace: the user may have made changes while the sync was running.
   const applySyncResult = useCallback((merged: SyncDataset, namespace: string) => {
@@ -355,6 +408,8 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setRawAccounts(prev => mergeEntityCollections(prev, merged.accounts, now, true));
     setRawCategories(prev => mergeEntityCollections(prev, merged.categories, now, true));
     setRawPaymentMethods(prev => mergeEntityCollections(prev, merged.paymentMethods, now, true));
+    setRawRules(prev => mergeEntityCollections(prev, merged.rules, now));
+    setRawGoals(prev => mergeEntityCollections(prev, merged.goals, now));
   }, []);
 
   // Keep localStorage strictly for lightweight UI flags and user settings
@@ -440,7 +495,7 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
 
         // Category filter
-        if (filters.categoryId !== 'all' && tx.categoryId !== filters.categoryId) {
+        if (filters.categoryId !== 'all' && !inCategory(tx, filters.categoryId)) {
           return false;
         }
 
@@ -448,6 +503,8 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (filters.paymentMethod !== 'all' && (tx.type === 'transfer' || tx.paymentMethod !== filters.paymentMethod)) {
           return false;
         }
+
+        if (!matchesAmountAndReceipt(tx, filters)) return false;
 
         // Search query filter (matches title, notes, or tags)
         if (filters.searchQuery.trim()) {
@@ -486,22 +543,15 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // Key Summary Stats based on filtered transactions
   const { income: totalIncome, expense: totalExpenses, net: netSavings } = useMemo(
-    () => computeTotals(filteredTransactions),
-    [filteredTransactions]
+    () => computeTotals(filteredTransactions, filters.categoryId),
+    [filteredTransactions, filters.categoryId]
   );
   const savingsRate = totalIncome > 0 ? Math.max(0, (netSavings / totalIncome) * 100) : 0;
 
   const topSpendingCategory = useMemo(() => {
-    const expensesByCategory: Record<string, number> = {};
-    filteredTransactions
-      .filter(tx => tx.type === 'expense')
-      .forEach(tx => {
-        expensesByCategory[tx.categoryId] = (expensesByCategory[tx.categoryId] || 0) + tx.amount;
-      });
-
     let topCatId = '';
     let maxAmount = 0;
-    Object.entries(expensesByCategory).forEach(([catId, amount]) => {
+    spendByCategory(filteredTransactions).forEach((amount, catId) => {
       if (amount > maxAmount) {
         maxAmount = amount;
         topCatId = catId;
@@ -530,6 +580,16 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setRawTransactions(prev => [...created, ...prev]);
   };
 
+  const importTransactions = (items: Omit<Transaction, 'id' | 'createdAt'>[], conversions: TransferConversion[]) => {
+    const created = items.map(createTransaction);
+    const changes = new Map(conversions.map(c => [c.id, c.changes]));
+    const now = new Date().toISOString();
+    setRawTransactions(prev => [
+      ...created,
+      ...prev.map(tx => (changes.has(tx.id) && !tx.isDeleted ? bump(tx, changes.get(tx.id)!, now) : tx)),
+    ]);
+  };
+
   const addTransaction = (data: Omit<Transaction, 'id' | 'createdAt'>) => addTransactions([data]);
 
   const updateTransaction = (id: string, data: Partial<Transaction>) => {
@@ -549,13 +609,61 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const deleteTransaction = (id: string) => setRawTransactions(prev => revise(prev, id, { isDeleted: true }));
 
+  const settleShare = (
+    { tx, share }: Settlement,
+    payment: Pick<Transaction, 'amount' | 'accountId' | 'paymentMethod' | 'date'>
+  ) => {
+    const income = categories.filter(c => c.type !== 'expense');
+    const payback: Transaction = {
+      ...createTransaction({
+        ...payment,
+        title: `${share.person} paid back: ${tx.title}`,
+        type: 'income',
+        categoryId: (income.find(c => c.id === 'cat_other_income') ?? income[0])?.id ?? '',
+        tags: [],
+        settles: share.id,
+      }),
+      id: paybackId(share.id, rawTransactions),
+    };
+    setRawTransactions(prev => (prev.some(t => t.id === payback.id) ? prev : [payback, ...prev]));
+  };
+
   const moveToAccount = (ids: ReadonlySet<string>, accountId: string) => {
     const target = accounts.find(a => a.id === accountId);
     if (target) setRawTransactions(prev => moveTransactions(prev, ids, target, new Date().toISOString()));
   };
 
+  const changeCategoryOf = (ids: ReadonlySet<string>, categoryId: string) => {
+    const category = categories.find(c => c.id === categoryId);
+    const now = new Date().toISOString();
+    if (category) setRawTransactions(prev => changeCategory(prev, ids, category, now));
+  };
+
+  const addTagTo = (ids: ReadonlySet<string>, tag: string) => {
+    const now = new Date().toISOString();
+    setRawTransactions(prev => addTag(prev, ids, tag, now));
+  };
+
+  const deleteTransactions = (ids: ReadonlySet<string>) => {
+    // Only what this deletes, so undo never brings back something deleted earlier
+    const removed = new Set(transactions.filter(tx => ids.has(tx.id)).map(tx => tx.id));
+    if (removed.size === 0) return;
+    const now = new Date().toISOString();
+    setRawTransactions(prev => softDelete(prev, removed, now));
+    setUndoableIds(removed);
+  };
+
+  const dismissUndo = useCallback(() => setUndoableIds(null), []);
+
+  const undoDelete = () => {
+    if (!undoableIds) return;
+    const now = new Date().toISOString();
+    setRawTransactions(prev => restoreDeleted(prev, undoableIds, now));
+    setUndoableIds(null);
+  };
+
   // Account Actions
-  const addAccount = (data: Pick<Account, 'name' | 'type' | 'openingBalance' | 'isDefault'>) => {
+  const addAccount = (data: AccountDetails & Pick<Account, 'isDefault'>) => {
     const meta = newMeta();
     const account: Account = { ...data, isDefault: false, id: `acc_${generateId()}`, createdAt: meta.updatedAt, ...meta };
     setRawAccounts(prev => {
@@ -566,11 +674,23 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const updateAccount = (
     id: string,
-    data: Partial<Pick<Account, 'name' | 'type' | 'openingBalance' | 'isArchived'>>
+    data: Partial<AccountDetails & Pick<Account, 'isArchived'>>
   ) => {
     // The default account receives new transactions, so it cannot be hidden.
     if (data.isArchived && defaultAccount?.id === id) return;
     setRawAccounts(prev => revise<Account>(prev, id, data));
+  };
+
+  const reconcileAccount = (id: string, actualBalance: number, date: string) => {
+    const account = accounts.find(a => a.id === id);
+    const tx = account && adjustmentTransaction(account, accountBalances.get(id) ?? 0, actualBalance, date);
+    if (!tx) return;
+    setRawCategories(prev => {
+      const existing = prev.find(c => c.id === ADJUSTMENT_CATEGORY.id);
+      if (!existing) return [...prev, { ...ADJUSTMENT_CATEGORY, ...newMeta() }];
+      return existing.isDeleted ? revise(prev, existing.id, { isDeleted: false }) : prev;
+    });
+    addTransaction(tx);
   };
 
   const setDefaultAccount = (id: string) => {
@@ -583,6 +703,8 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setRawAccounts(next.accounts);
     setRawTransactions(next.transactions);
     setRawRecurring(next.recurring);
+    const now = new Date().toISOString();
+    setRawGoals(prev => prev.map(g => (g.linkedAccountId === id && !g.isDeleted ? bump(g, { linkedAccountId: reassignToId }, now) : g)));
   };
 
   // Category Actions
@@ -599,6 +721,17 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setRawCategories(prev => revise(prev, id, { isDeleted: true }));
     return true;
   };
+
+  // Category Rule Actions
+  const addRule = (data: Pick<CategoryRule, 'pattern' | 'categoryId'>) => {
+    const meta = newMeta();
+    setRawRules(prev => [...prev, { ...data, id: `rule_${generateId()}`, createdAt: meta.updatedAt, ...meta }]);
+  };
+
+  const updateRule = (id: string, data: Partial<Pick<CategoryRule, 'pattern' | 'categoryId'>>) =>
+    setRawRules(prev => revise<CategoryRule>(prev, id, data));
+
+  const deleteRule = (id: string) => setRawRules(prev => revise<CategoryRule>(prev, id, { isDeleted: true }));
 
   // Payment Method Actions
   const addPaymentMethod = (data: Omit<PaymentMethodItem, 'id'>) => {
@@ -625,6 +758,30 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const deleteBudget = (id: string) => setRawBudgets(prev => revise(prev, id, { isDeleted: true }));
 
+  const setOverallBudget = (data: Pick<Budget, 'monthlyLimit' | 'alertThresholdPercentage'> | null) => {
+    setRawBudgets(prev => {
+      if (prev.some(b => b.id === OVERALL_BUDGET_ID)) {
+        return revise(prev, OVERALL_BUDGET_ID, data ? { ...data, isDeleted: false } : { isDeleted: true });
+      }
+      return data ? [...prev, { ...data, id: OVERALL_BUDGET_ID, categoryId: OVERALL_CATEGORY, ...newMeta() }] : prev;
+    });
+  };
+
+  // Savings Goal Actions
+  const addGoal = (data: GoalDetails) => {
+    const meta = newMeta();
+    setRawGoals(prev => [...prev, { ...data, id: `goal_${generateId()}`, createdAt: meta.updatedAt, ...meta }]);
+  };
+
+  const updateGoal = (id: string, data: Partial<GoalDetails>) => setRawGoals(prev => revise<SavingsGoal>(prev, id, data));
+
+  const contributeToGoal = (id: string, amount: number) => {
+    const now = new Date().toISOString();
+    setRawGoals(prev => prev.map(g => (g.id === id ? bump(g, { currentAmount: roundMoney(g.currentAmount + amount) }, now) : g)));
+  };
+
+  const deleteGoal = (id: string) => setRawGoals(prev => revise<SavingsGoal>(prev, id, { isDeleted: true }));
+
   // Recurring Actions
   const addRecurring = (data: Omit<RecurringTransaction, 'id'>) => {
     setRawRecurring(prev => [
@@ -642,71 +799,28 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const deleteRecurring = (id: string) => setRawRecurring(prev => revise(prev, id, { isDeleted: true }));
 
-  // Process due recurring transactions and insert them as transactions
-  const processDueRecurring = (): number => {
+  const logRecurring = (ids: readonly string[], mode: 'one' | 'all'): number => {
     const today = format(new Date(), 'yyyy-MM-dd');
     const now = new Date().toISOString();
-    let generatedCount = 0;
-    const newTransactionsToAdd: Transaction[] = [];
-
-    const updatedRecurring = rawRecurring.map(rec => {
-      if (rec.isDeleted || !rec.active || rec.nextDueDate > today) {
-        return rec;
-      }
-
-      // Create transaction for due item
-      newTransactionsToAdd.push({
-        id: `tx_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-        title: `${rec.title} (Recurring)`,
-        amount: rec.amount,
-        type: rec.type,
-        categoryId: rec.categoryId,
-        date: rec.nextDueDate,
-        accountId: rec.accountId,
-        paymentMethod: normalizePaymentMethod(rec.paymentMethod),
-        notes: rec.notes || 'Auto-generated recurring payment',
-        recurringId: rec.id,
-        createdAt: now,
-        updatedAt: now,
-        isDeleted: false,
-        rev: 1,
-        syncStatus: 'pending',
-      });
-      generatedCount++;
-
-      // Compute next due date
-      const currentDate = parseISO(rec.nextDueDate);
-      let nextDate = currentDate;
-      switch (rec.frequency) {
-        case 'daily':
-          nextDate = addDays(currentDate, 1);
-          break;
-        case 'weekly':
-          nextDate = addWeeks(currentDate, 1);
-          break;
-        case 'monthly':
-          nextDate = addMonths(currentDate, 1);
-          break;
-        case 'yearly':
-          nextDate = addYears(currentDate, 1);
-          break;
-      }
-
-      return {
-        ...rec,
-        nextDueDate: format(nextDate, 'yyyy-MM-dd'),
-        rev: (rec.rev || 1) + 1,
-        updatedAt: now,
-        syncStatus: 'pending' as const,
-      };
-    });
-
-    if (generatedCount > 0) {
-      setRawTransactions(prev => [...newTransactionsToAdd, ...prev]);
-      setRawRecurring(updatedRecurring);
+    const created: Transaction[] = [];
+    const next = new Map<string, RecurringTransaction>();
+    for (const rec of recurring) {
+      if (!ids.includes(rec.id)) continue;
+      const result = logCycles(rec, mode, today, now, generateId);
+      if (result.transactions.length === 0) continue;
+      created.push(...result.transactions);
+      next.set(rec.id, result.item);
     }
+    if (created.length > 0) {
+      setRawTransactions(prev => [...created, ...prev]);
+      setRawRecurring(prev => prev.map(rec => next.get(rec.id) ?? rec));
+    }
+    return created.length;
+  };
 
-    return generatedCount;
+  const skipRecurring = (id: string) => {
+    const now = new Date().toISOString();
+    setRawRecurring(prev => prev.map(rec => (rec.id === id ? skipCycles(rec, 1, now) : rec)));
   };
 
   // User Settings Actions
@@ -731,7 +845,9 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setRawTransactions(deleteAll);
     setRawBudgets(deleteAll);
     setRawRecurring(deleteAll);
+    setRawGoals(deleteAll);
     setRawAccounts(prev => resetOpeningBalances(prev, now));
+    setUndoableIds(null);
   };
 
   const exportJSON = () => {
@@ -746,7 +862,8 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const restored = isDataReady ? restoreBackup(jsonString, dataset) : null;
     if (!restored) return false;
     setDataset(restored.data);
-    if (restored.settings) setSettings(prev => ({ ...prev, ...restored.settings }));
+    setUndoableIds(null);
+    if (restored.settings) setSettings(prev => cleanSettings({ ...prev, ...restored.settings, hideAmounts: prev.hideAmounts }));
     return true;
   };
 
@@ -756,8 +873,11 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
         transactions,
         categories,
         paymentMethods,
+        rules,
         budgets,
+        overallBudget,
         recurring,
+        goals,
         accounts,
         dataset,
         applySyncResult,
@@ -779,25 +899,43 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
         addTransaction,
         updateTransaction,
         deleteTransaction,
+        settleShare,
         moveToAccount,
+        changeCategoryOf,
+        addTagTo,
+        deleteTransactions,
+        undoableIds,
+        undoDelete,
+        dismissUndo,
         addTransactions,
+        importTransactions,
         addAccount,
         updateAccount,
+        reconcileAccount,
         setDefaultAccount,
         deleteAccount,
         addCategory,
         updateCategory,
         deleteCategory,
+        addRule,
+        updateRule,
+        deleteRule,
         addPaymentMethod,
         updatePaymentMethod,
         deletePaymentMethod,
         addBudget,
         updateBudget,
         deleteBudget,
+        setOverallBudget,
+        addGoal,
+        updateGoal,
+        contributeToGoal,
+        deleteGoal,
         addRecurring,
         updateRecurring,
         deleteRecurring,
-        processDueRecurring,
+        logRecurring,
+        skipRecurring,
         updateSettings,
         toggleTheme,
         isDark,

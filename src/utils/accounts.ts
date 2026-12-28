@@ -5,6 +5,8 @@ import {
   SyncDataset,
   Transaction,
 } from '../types';
+import { categoryShares, ownAmount } from './shares';
+import { extraRevOf, extrasJson, kindOf } from './extras';
 import { normalizePaymentMethod, roundMoney } from './formatters';
 
 /**
@@ -127,7 +129,9 @@ export function resolveOrphanAccounts<R extends Transaction | RecurringTransacti
   return records.map((r) => {
     const to = 'transferToAccountId' in r ? r.transferToAccountId : undefined;
     const fromOk = known.has(r.accountId);
-    const toOk = r.type !== 'transfer' || (to !== undefined && known.has(to));
+    // A scheduled transfer without a destination waits until the user chooses one
+    const isUnfinished = 'frequency' in r && to === undefined;
+    const toOk = r.type !== 'transfer' || isUnfinished || (to !== undefined && known.has(to));
     if (fromOk && toOk) return r;
     return {
       ...r,
@@ -185,25 +189,37 @@ export function sumBalances(balances: Map<string, number>): number {
   return roundMoney(total);
 }
 
-/** Income and expense totals for dashboards and reports. Transfers are never counted. */
-export function computeTotals(transactions: Transaction[]): { income: number; expense: number; net: number } {
+/**
+ * Income and expense totals for dashboards and reports, using the user's own share. Transfers are
+ * never counted. With a category, only the parts in that category are.
+ */
+export function computeTotals(transactions: Transaction[], categoryId = 'all'): { income: number; expense: number; net: number } {
   let income = 0;
   let expense = 0;
   for (const tx of transactions) {
     if (tx.isDeleted) continue;
-    if (tx.type === 'income') income += tx.amount;
-    else if (tx.type === 'expense') expense += tx.amount;
+    const amount =
+      categoryId === 'all'
+        ? ownAmount(tx)
+        : categoryShares(tx).reduce((sum, part) => sum + (part.categoryId === categoryId ? part.amount : 0), 0);
+    if (tx.type === 'income') income += amount;
+    else if (tx.type === 'expense') expense += amount;
   }
   return { income: roundMoney(income), expense: roundMoney(expense), net: roundMoney(income - expense) };
 }
 
-const bump = <R extends { rev?: number }>(record: R, changes: Partial<R>, now: string): R => ({
-  ...record,
-  ...changes,
-  rev: (record.rev || 1) + 1,
-  updatedAt: now,
-  syncStatus: 'pending' as const,
-});
+/** Applies changes to one record and marks it as the newest version. */
+export const bump = <R extends { rev?: number }>(record: R, changes: Partial<R>, now: string): R => {
+  const next = {
+    ...record,
+    ...changes,
+    rev: (record.rev || 1) + 1,
+    updatedAt: now,
+    syncStatus: 'pending' as const,
+  };
+  if (kindOf(record) === null || extrasJson(next) === extrasJson(record)) return next;
+  return { ...next, extraRev: extraRevOf(record) + 1 };
+};
 
 export function setDefaultAccount(accounts: Account[], id: string, now: string): Account[] {
   return accounts.map((a) =>
@@ -256,9 +272,16 @@ export function deleteAccountAndReassign<T extends AccountData>(
         ? bump(tx, { isDeleted: true }, now)
         : bump(tx, { accountId: from, transferToAccountId: to }, now);
     }),
-    recurring: data.recurring.map((r) =>
-      r.isDeleted || r.accountId !== id ? r : bump(r, moved(r.paymentMethod), now)
-    ),
+    recurring: data.recurring.map((r) => {
+      const isTransfer = r.type === 'transfer';
+      if (r.isDeleted || (r.accountId !== id && !(isTransfer && r.transferToAccountId === id))) return r;
+      if (!isTransfer) return bump(r, moved(r.paymentMethod), now);
+      const from = move(r.accountId);
+      const to = move(r.transferToAccountId ?? targetId);
+      return from === to
+        ? bump(r, { isDeleted: true }, now)
+        : bump(r, { accountId: from, transferToAccountId: to }, now);
+    }),
   };
 }
 
@@ -307,7 +330,7 @@ export function computeAccountActivity(transactions: Transaction[]): Map<string,
       add(tx.accountId, 'transferOut', tx.amount);
       if (tx.transferToAccountId) add(tx.transferToAccountId, 'transferIn', tx.amount);
     } else {
-      add(tx.accountId, tx.type, tx.amount);
+      add(tx.accountId, tx.type, ownAmount(tx));
     }
   }
   return activity;

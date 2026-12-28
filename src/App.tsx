@@ -7,6 +7,7 @@ import { Navbar, navLabel } from './components/layout/Navbar';
 import { OverviewDashboard } from './components/dashboard/OverviewDashboard';
 import { TransactionList } from './components/transactions/TransactionList';
 import { BudgetManager } from './components/budgets/BudgetManager';
+import { GoalsManager } from './components/goals/GoalsManager';
 import { RecurringManager } from './components/recurring/RecurringManager';
 import { AnalyticsReports } from './components/analytics/AnalyticsReports';
 import { SettingsView } from './components/settings/SettingsView';
@@ -16,10 +17,12 @@ import { ExportModal } from './components/modals/ExportModal';
 import { AccountManager } from './components/accounts/AccountManager';
 import { LegalLinks } from './components/legal/LegalLinks';
 import { LEGAL_PATHS, LegalPage } from './components/legal/LegalPage';
+import { UndoToast } from './components/common/UndoToast';
 import { Notice } from './components/common/Notice';
 import { PageSkeleton } from './components/common/PageSkeleton';
 import { computeSyncFingerprint } from './services/sheets/schema';
 import { Transaction } from './types';
+import { TransactionDraft } from './utils/duplicate';
 import { WifiOff, AlertTriangle } from 'lucide-react';
 
 const FOCUS_SYNC_THROTTLE_MS = 15_000; // At most once every 15 seconds
@@ -43,6 +46,9 @@ const MainApp: React.FC = () => {
     isExportModalOpen,
     closeExportModal,
     dataset,
+    undoableIds,
+    undoDelete,
+    dismissUndo,
     applySyncResult,
     isDataReady,
     storageError,
@@ -53,6 +59,8 @@ const MainApp: React.FC = () => {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isCsvModalOpen, setIsCsvModalOpen] = useState(false);
   const [transactionToEdit, setTransactionToEdit] = useState<Transaction | null>(null);
+  const [startWithQuickEntry, setStartWithQuickEntry] = useState(false);
+  const [draft, setDraft] = useState<TransactionDraft | null>(null);
   const [isOffline, setIsOffline] = useState(typeof navigator !== 'undefined' ? !navigator.onLine : false);
   const [isInitialSyncDone, setIsInitialSyncDone] = useState(false);
 
@@ -170,6 +178,14 @@ const MainApp: React.FC = () => {
     };
   }, [user, isTokenExpired, runReconciledSync]);
 
+  /** Opens the form for a new transaction, filled in with the draft if there is one. */
+  const openAdd = (values: TransactionDraft | null = null, quickEntry = false) => {
+    setStartWithQuickEntry(quickEntry);
+    setTransactionToEdit(null);
+    setDraft(values);
+    setIsAddModalOpen(true);
+  };
+
   // Global Keyboard Shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -179,8 +195,7 @@ const MainApp: React.FC = () => {
       // 'N' or Ctrl/Cmd + K opens Add Transaction
       if (e.key === 'n' || e.key === 'N' || ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K'))) {
         e.preventDefault();
-        setTransactionToEdit(null);
-        setIsAddModalOpen(true);
+        openAdd();
       }
 
       // Escape key closes modals
@@ -189,6 +204,7 @@ const MainApp: React.FC = () => {
         setIsCsvModalOpen(false);
         closeExportModal();
         setTransactionToEdit(null);
+        setDraft(null);
       }
     };
 
@@ -197,6 +213,7 @@ const MainApp: React.FC = () => {
   }, []);
 
   const handleEditTransaction = (tx: Transaction) => {
+    setDraft(null);
     setTransactionToEdit(tx);
     setIsAddModalOpen(true);
   };
@@ -204,6 +221,7 @@ const MainApp: React.FC = () => {
   const handleCloseModal = () => {
     setIsAddModalOpen(false);
     setTransactionToEdit(null);
+    setDraft(null);
   };
 
   // If user is neither logged in nor in offline mode, show the entry gate Login Portal
@@ -246,21 +264,29 @@ const MainApp: React.FC = () => {
         />
       )}
 
-      {/* Offline Status Indicator */}
-      {isOffline && (
-        <div role="status" className="fixed bottom-24 mb-safe left-4 lg:bottom-6 lg:left-[7.5rem] z-30 max-w-[calc(100vw-2rem)] px-3.5 py-2 bg-surface text-warn-text text-xs font-semibold rounded-xl border border-warn-line shadow-overlay flex items-center gap-2 animate-fade-in">
-          <WifiOff size={15} aria-hidden="true" className="flex-shrink-0" />
-          <span>Offline Mode — All changes save locally</span>
-        </div>
-      )}
+      {/* Offline status and undo, above the phone bar or beside the rail */}
+      <div className="fixed bottom-24 mb-safe left-4 lg:bottom-6 lg:left-[7.5rem] z-30 max-w-[calc(100vw-2rem)] flex flex-col items-start gap-2">
+        {isOffline && (
+          <div role="status" className="px-3.5 py-2 bg-surface text-warn-text text-xs font-semibold rounded-xl border border-warn-line shadow-overlay flex items-center gap-2 animate-fade-in">
+            <WifiOff size={15} aria-hidden="true" className="flex-shrink-0" />
+            <span>Offline Mode — All changes save locally</span>
+          </div>
+        )}
+        {isDataReady && undoableIds && (
+          <UndoToast
+            key={[...undoableIds][0]}
+            message={`Deleted ${undoableIds.size} transaction${undoableIds.size === 1 ? '' : 's'}`}
+            onUndo={undoDelete}
+            onDismiss={dismissUndo}
+          />
+        )}
+      </div>
 
       {/* Top Header */}
       <Header
         title={navLabel(activeTab)}
-        onOpenAddModal={() => {
-          setTransactionToEdit(null);
-          setIsAddModalOpen(true);
-        }}
+        onOpenAddModal={() => openAdd()}
+        onOpenQuickEntry={() => openAdd(null, true)}
         onNavigateToTab={(tab) => setActiveTab(tab)}
         onOpenCsvModal={() => setIsCsvModalOpen(true)}
         onManualSync={runReconciledSync}
@@ -270,10 +296,7 @@ const MainApp: React.FC = () => {
       <Navbar
         activeTab={activeTab}
         setActiveTab={setActiveTab}
-        onOpenAddModal={() => {
-          setTransactionToEdit(null);
-          setIsAddModalOpen(true);
-        }}
+        onOpenAddModal={() => openAdd()}
       />
 
       {/* Main Content Area */}
@@ -282,10 +305,7 @@ const MainApp: React.FC = () => {
 
         {isDataReady && activeTab === 'dashboard' && (
           <OverviewDashboard
-            onOpenAddModal={() => {
-              setTransactionToEdit(null);
-              setIsAddModalOpen(true);
-            }}
+            onOpenAddModal={() => openAdd()}
             onNavigateToTab={(tab) => setActiveTab(tab)}
             onEditTransaction={handleEditTransaction}
           />
@@ -293,18 +313,18 @@ const MainApp: React.FC = () => {
 
         {isDataReady && activeTab === 'transactions' && (
           <TransactionList
-            onOpenAddModal={() => {
-              setTransactionToEdit(null);
-              setIsAddModalOpen(true);
-            }}
+            onOpenAddModal={() => openAdd()}
             onEditTransaction={handleEditTransaction}
+            onDuplicate={(values) => openAdd(values)}
             onOpenCsvModal={() => setIsCsvModalOpen(true)}
           />
         )}
 
-        {isDataReady && activeTab === 'accounts' && <AccountManager />}
+        {isDataReady && activeTab === 'accounts' && <AccountManager onOpenDraft={(values) => openAdd(values)} />}
 
         {isDataReady && activeTab === 'budgets' && <BudgetManager />}
+
+        {isDataReady && activeTab === 'goals' && <GoalsManager />}
 
         {isDataReady && activeTab === 'recurring' && <RecurringManager />}
 
@@ -326,6 +346,8 @@ const MainApp: React.FC = () => {
         isOpen={isAddModalOpen && isDataReady}
         onClose={handleCloseModal}
         transactionToEdit={transactionToEdit}
+        draft={draft}
+        startWithQuickEntry={startWithQuickEntry}
       />
 
       {/* CSV Bank Statement Import Modal */}

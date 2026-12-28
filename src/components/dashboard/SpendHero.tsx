@@ -1,14 +1,16 @@
 import React from 'react';
 import { ChevronDown } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
+import { format } from 'date-fns';
+import { safeToSpend } from '../../utils/budgets';
 import { formatCurrency } from '../../utils/formatters';
 
 interface SpendHeroProps {
   periodLabel: string;
   spent: number;
   count: number;
-  /** Totals of all category budgets for the current month, or null when there are none. */
-  budget: { limit: number; spent: number } | null;
+  /** The current month against the overall cap or all category budgets. Null when there are none. */
+  budget: { limit: number; spent: number; isCap: boolean } | null;
   isExpanded: boolean;
   onToggle: () => void;
 }
@@ -66,7 +68,10 @@ export const SpendHero: React.FC<SpendHeroProps> = ({ periodLabel, spent, count,
                 style={{ transform: `scaleX(${used})` }}
               />
             </span>
-            <span className="block mt-2 text-xs text-hero-muted">This month's budgets, all accounts</span>
+            <span className="block mt-2 text-xs text-hero-muted">
+              {money(safeToSpend(remaining, format(new Date(), 'yyyy-MM-dd')))} safe to spend today ·{' '}
+              {budget.isCap ? "This month's cap" : "This month's budgets"}, all accounts
+            </span>
           </>
         ) : (
           <span className="block text-sm text-hero-muted">Set a budget to see how much you have left.</span>

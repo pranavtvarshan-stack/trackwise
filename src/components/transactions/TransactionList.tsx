@@ -3,6 +3,8 @@ import {
   Search, 
   Plus, 
   Upload,
+  Copy,
+  Repeat,
   Trash2, 
   Edit3, 
   Image as ImageIcon, 
@@ -10,6 +12,9 @@ import {
   FileSpreadsheet,
   RotateCcw,
   ListChecks,
+  ArrowRightLeft,
+  Shapes,
+  Tag,
   ChevronDown,
   SlidersHorizontal
 } from 'lucide-react';
@@ -22,17 +27,28 @@ import { AccountFilter } from '../common/AccountFilter';
 import { CategoryIcon } from '../common/CategoryIcon';
 import { EmptyState } from '../common/EmptyState';
 import { useTransactionDisplay } from '../common/useTransactionDisplay';
+import { canRepeat, duplicateOf, TransactionDraft } from '../../utils/duplicate';
+import { parseAmountFilter } from '../../utils/filters';
+import { ownAmount, settlements, validSplits } from '../../utils/shares';
+import { sharedCategoryType } from '../../utils/bulkActions';
+import { format } from 'date-fns';
+import { AddTagDialog, ChangeCategoryDialog, DeleteSelectedDialog } from './BulkActionDialogs';
 import { MoveTransactionsDialog } from './MoveTransactionsDialog';
+
+type BulkAction = 'move' | 'category' | 'tag' | 'delete';
 
 interface TransactionListProps {
   onOpenAddModal: () => void;
   onEditTransaction: (tx: Transaction) => void;
+  /** Opens the form for a new transaction with these values filled in. */
+  onDuplicate: (draft: TransactionDraft) => void;
   onOpenCsvModal: () => void;
 }
 
 export const TransactionList: React.FC<TransactionListProps> = ({
   onOpenAddModal,
   onEditTransaction,
+  onDuplicate,
   onOpenCsvModal,
 }) => {
   const { 
@@ -45,6 +61,8 @@ export const TransactionList: React.FC<TransactionListProps> = ({
     setFilters, 
     resetFilters,
     deleteTransaction,
+    addTransaction,
+    accounts,
     exportCSV
   } = useExpense();
 
@@ -57,20 +75,26 @@ export const TransactionList: React.FC<TransactionListProps> = ({
 
   const display = useTransactionDisplay();
 
-  // Selecting entries to move to another account
+  // Selecting entries to change together
   const [isSelecting, setIsSelecting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
-  const [isMoveOpen, setIsMoveOpen] = useState(false);
-  const [moveMessage, setMoveMessage] = useState('');
-  const selectable = useMemo(() => filteredTransactions.filter((tx) => tx.type !== 'transfer'), [filteredTransactions]);
-  // Only what is on screen can be moved, even if the filters change after selecting
-  const selected = selectable.filter((tx) => selectedIds.has(tx.id));
-  const allSelected = selectable.length > 0 && selected.length === selectable.length;
+  const [bulkAction, setBulkAction] = useState<BulkAction | null>(null);
+  const [bulkMessage, setBulkMessage] = useState('');
+  // Only what is on screen can be changed, even if the filters change after selecting
+  const selected = filteredTransactions.filter((tx) => selectedIds.has(tx.id));
+  const allSelected = filteredTransactions.length > 0 && selected.length === filteredTransactions.length;
+  // Transfers have two accounts and no category, so they can only be tagged or deleted here
+  const movable = selected.filter((tx) => tx.type !== 'transfer');
+  const canChangeCategory = sharedCategoryType(selected) !== null;
 
   const stopSelecting = () => {
     setIsSelecting(false);
     setSelectedIds(new Set());
-    setIsMoveOpen(false);
+    setBulkAction(null);
+  };
+  const finishBulk = (message: string) => {
+    stopSelecting();
+    setBulkMessage(message);
   };
   const toggleSelected = (id: string) =>
     setSelectedIds((prev) => {
@@ -103,7 +127,27 @@ export const TransactionList: React.FC<TransactionListProps> = ({
       items,
       dayTotal: roundMoney(items.reduce((sum, tx) => sum + balanceEffect(tx, filters.accountId), 0)),
     }));
-  }, [filteredTransactions, filters.accountId]);
+  }, [filteredTransactions, filters.accountId, settings.dateFormat]);
+
+  const money = (n: number) => formatCurrency(n, settings.currency, settings.showDecimals);
+  const categoryNames = useMemo(() => new Map(categories.map((c) => [c.id, c.name])), [categories]);
+  const settledIds = useMemo(
+    () => new Set(settlements(transactions).filter((s) => s.remaining === 0).map((s) => s.share.id)),
+    [transactions]
+  );
+
+  const copyForToday = (tx: Transaction) => duplicateOf(tx, format(new Date(), 'yyyy-MM-dd'));
+
+  /** Saves a copy at once, or opens the form if part of the original no longer exists. */
+  const repeatToday = (tx: Transaction) => {
+    if (!canRepeat(tx, accounts, categories)) return onDuplicate(copyForToday(tx));
+    addTransaction(copyForToday(tx));
+    setOpenId(null);
+    setBulkMessage(
+      `Added "${tx.title}" again for today, ${formatCurrency(tx.amount, settings.currency, settings.showDecimals)}.` +
+        (filters.dateRange === 'last_month' ? ' It is in This Month.' : '')
+    );
+  };
 
   const handleDelete = (id: string, title: string) => {
     if (confirm(`Are you sure you want to delete "${title}"?`)) {
@@ -111,12 +155,18 @@ export const TransactionList: React.FC<TransactionListProps> = ({
     }
   };
 
+  const hasAmountRange = filters.minAmount !== undefined || filters.maxAmount !== undefined;
+  const isRangeReversed =
+    filters.minAmount !== undefined && filters.maxAmount !== undefined && filters.minAmount > filters.maxAmount;
+
   const hasActiveFilters = 
     filters.searchQuery !== '' || 
     filters.accountId !== 'all' ||
     filters.categoryId !== 'all' || 
     filters.paymentMethod !== 'all' || 
     filters.type !== 'all' ||
+    filters.receipt !== 'all' ||
+    hasAmountRange ||
     filters.dateRange !== 'this_month';
 
   // Filters that phones tuck away
@@ -125,6 +175,8 @@ export const TransactionList: React.FC<TransactionListProps> = ({
     filters.type !== 'all',
     filters.categoryId !== 'all',
     filters.paymentMethod !== 'all',
+    filters.receipt !== 'all',
+    hasAmountRange,
     filters.sortBy !== 'date_desc',
   ].filter(Boolean).length;
 
@@ -181,14 +233,14 @@ export const TransactionList: React.FC<TransactionListProps> = ({
 
             <button
               onClick={() => {
-                setMoveMessage('');
+                setBulkMessage('');
                 if (isSelecting) stopSelecting();
                 else setIsSelecting(true);
               }}
               aria-pressed={isSelecting}
               aria-label={isSelecting ? 'Cancel selecting' : 'Select'}
               className={`btn btn-secondary flex-1 sm:flex-none min-w-0 px-2 sm:px-4 ${isSelecting ? 'border-accent-vivid text-accent-text' : ''}`}
-              title="Select transactions to move to another account"
+              title="Select transactions to change or delete together"
             >
               <ListChecks size={14} aria-hidden="true" className="max-[359px]:hidden" />
               <span>{isSelecting ? 'Cancel' : 'Select'}</span>
@@ -197,7 +249,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
         </div>
 
         {/* Filter Dropdowns Grid */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
           {/* Period Filter */}
           <div>
             <select
@@ -307,8 +359,52 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                 <option value="amount_asc">Amount: Lowest First</option>
               </select>
             </div>
+
+            {/* Receipt Filter */}
+            <div>
+              <select
+                value={filters.receipt}
+                onChange={(e) => setFilters((prev) => ({ ...prev, receipt: e.target.value as FilterState['receipt'] }))}
+                aria-label="Receipt"
+                className={pill(filters.receipt !== 'all')}
+              >
+                <option value="all">Receipt: All</option>
+                <option value="with">With Receipt</option>
+                <option value="without">Without Receipt</option>
+              </select>
+            </div>
+
+            {/* Amount Range */}
+            <div role="group" aria-label="Amount range" className="col-span-2 lg:col-span-1 flex items-center gap-1.5">
+              {(['minAmount', 'maxAmount'] as const).map((key) => (
+                <input
+                  key={key}
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="any"
+                  value={filters[key] ?? ''}
+                  onChange={(e) => setFilters((prev) => ({ ...prev, [key]: parseAmountFilter(e.target.value) }))}
+                  placeholder={`${key === 'minAmount' ? 'Min' : 'Max'} ${settings.currency.symbol}`}
+                  aria-label={key === 'minAmount' ? 'Minimum amount' : 'Maximum amount'}
+                  aria-invalid={isRangeReversed || undefined}
+                  aria-describedby={isRangeReversed ? 'range-hint' : undefined}
+                  className={`h-11 sm:h-10 w-full min-w-0 px-3.5 rounded-full border text-xs outline-none transition-colors placeholder:text-fg-subtle focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 ${
+                    filters[key] !== undefined
+                      ? 'border-accent-line bg-accent-soft text-accent-text font-semibold'
+                      : 'border-line-strong bg-surface text-fg font-medium'
+                  }`}
+                />
+              ))}
+            </div>
           </div>
         </div>
+
+        {isRangeReversed && (
+          <p id="range-hint" role="status" className="text-xs font-medium text-warn-text">
+            The minimum amount is higher than the maximum, so nothing matches.
+          </p>
+        )}
 
         {/* Custom Date Range Pickers if custom selected */}
         {filters.dateRange === 'custom' && (
@@ -341,64 +437,87 @@ export const TransactionList: React.FC<TransactionListProps> = ({
               className="min-h-[36px] text-accent-text hover:underline font-semibold flex items-center gap-1 flex-shrink-0"
             >
               <RotateCcw size={12} />
-              <span>Reset Filters</span>
+              <span>Clear Filters</span>
             </button>
           </div>
         )}
       </div>
 
-      {moveMessage && (
+      {bulkMessage && (
         <p role="status" className="px-4 py-2.5 rounded-xl text-xs font-semibold bg-income-soft border border-income-line text-income-text">
-          {moveMessage}
+          {bulkMessage}
         </p>
       )}
 
       {/* Selection bar */}
       {isSelecting && (
         <div className="sticky top-[4.5rem] z-10 bg-surface px-4 py-3 rounded-2xl border border-accent-vivid space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <label className="flex items-center gap-2 text-xs font-semibold text-fg cursor-pointer">
+          <div className="flex items-center justify-between gap-3">
+            <label className="min-h-[44px] flex items-center gap-2 text-xs font-semibold text-fg cursor-pointer">
               <input
                 type="checkbox"
                 checked={allSelected}
-                disabled={selectable.length === 0}
-                onChange={() => setSelectedIds(allSelected ? new Set() : new Set(selectable.map((tx) => tx.id)))}
+                disabled={filteredTransactions.length === 0}
+                onChange={() => setSelectedIds(allSelected ? new Set() : new Set(filteredTransactions.map((tx) => tx.id)))}
                 className="w-4 h-4 accent-accent"
               />
-              Select all {selectable.length} shown
+              Select all {filteredTransactions.length} shown
             </label>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={stopSelecting}
-                className="btn text-fg-muted hover:text-fg hover:bg-muted"
-              >
+            <div className="flex items-center gap-1">
+              <span role="status" className="text-xs font-semibold text-fg-muted whitespace-nowrap">{selected.length} selected</span>
+              <button onClick={stopSelecting} className="btn px-2 sm:px-3 text-fg-muted hover:text-fg hover:bg-muted">
                 Cancel
-              </button>
-              <button
-                onClick={() => setIsMoveOpen(true)}
-                disabled={selected.length === 0}
-                className="btn btn-primary"
-              >
-                Move {selected.length} to another account
               </button>
             </div>
           </div>
-          <p className="text-xs text-fg-muted">
-            Use the filters above to find entries. Set the period to All Time to include older ones. Transfers cannot be
-            moved here; edit them one at a time.
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
+            <button onClick={() => setBulkAction('move')} disabled={movable.length === 0} className="btn btn-secondary px-3 sm:px-4">
+              <ArrowRightLeft size={15} aria-hidden="true" className="flex-shrink-0 max-[359px]:hidden" />
+              Move account
+            </button>
+            <button
+              onClick={() => setBulkAction('category')}
+              disabled={!canChangeCategory}
+              aria-describedby="bulk-hint"
+              className="btn btn-secondary px-3 sm:px-4"
+            >
+              <Shapes size={15} aria-hidden="true" className="flex-shrink-0 max-[359px]:hidden" />
+              Category
+            </button>
+            <button onClick={() => setBulkAction('tag')} disabled={selected.length === 0} className="btn btn-secondary px-3 sm:px-4">
+              <Tag size={15} aria-hidden="true" className="flex-shrink-0 max-[359px]:hidden" />
+              Add tag
+            </button>
+            <button
+              onClick={() => setBulkAction('delete')}
+              disabled={selected.length === 0}
+              className="btn btn-secondary px-3 sm:px-4 text-expense-text"
+            >
+              <Trash2 size={15} aria-hidden="true" className="flex-shrink-0 max-[359px]:hidden" />
+              Delete
+            </button>
+          </div>
+          <p id="bulk-hint" className="text-xs text-fg-muted">
+            {selected.length > 0 && !canChangeCategory
+              ? `To change the category, select only expenses or only income.${
+                  movable.length > 0 && movable.length < selected.length ? ' Moving skips the transfers.' : ''
+                }`
+              : 'Use the filters above to find entries. Set the period to All Time to include older ones.'}
           </p>
         </div>
       )}
 
-      {isMoveOpen && selected.length > 0 && (
-        <MoveTransactionsDialog
-          transactions={selected}
-          onClose={() => setIsMoveOpen(false)}
-          onMoved={(message) => {
-            stopSelecting();
-            setMoveMessage(message);
-          }}
-        />
+      {bulkAction === 'move' && movable.length > 0 && (
+        <MoveTransactionsDialog transactions={movable} onClose={() => setBulkAction(null)} onMoved={finishBulk} />
+      )}
+      {bulkAction === 'category' && canChangeCategory && (
+        <ChangeCategoryDialog transactions={selected} onClose={() => setBulkAction(null)} onDone={finishBulk} />
+      )}
+      {bulkAction === 'tag' && selected.length > 0 && (
+        <AddTagDialog transactions={selected} onClose={() => setBulkAction(null)} onDone={finishBulk} />
+      )}
+      {bulkAction === 'delete' && selected.length > 0 && (
+        <DeleteSelectedDialog transactions={selected} onClose={() => setBulkAction(null)} onDone={stopSelecting} />
       )}
 
       {/* Transaction Records List */}
@@ -448,14 +567,15 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                     <div key={tx.id}>
                       <div className="flex items-center gap-1 px-3 sm:px-4 hover:bg-muted/60 transition-colors">
                         {isSelecting && (
-                          <input
-                            type="checkbox"
-                            checked={tx.type !== 'transfer' && selectedIds.has(tx.id)}
-                            disabled={tx.type === 'transfer'}
-                            onChange={() => toggleSelected(tx.id)}
-                            aria-label={`Select ${tx.title}`}
-                            className="w-4 h-4 mr-2 flex-shrink-0 accent-accent disabled:opacity-30"
-                          />
+                          <label className="w-10 h-11 -ml-3 flex-shrink-0 flex items-center justify-center cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={selectedIds.has(tx.id)}
+                              onChange={() => toggleSelected(tx.id)}
+                              aria-label={`Select ${tx.title}`}
+                              className="w-4 h-4 accent-accent"
+                            />
+                          </label>
                         )}
                         {/* The row opens its details */}
                         <button
@@ -497,6 +617,14 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                         {/* On phones these are in the opened row */}
                         <div className="hidden sm:flex items-center">
                           <button
+                            onClick={() => onDuplicate(copyForToday(tx))}
+                            aria-label={`Duplicate ${tx.title}`}
+                            className="icon-btn hover:text-accent-text"
+                            title="Duplicate for today"
+                          >
+                            <Copy size={16} aria-hidden="true" />
+                          </button>
+                          <button
                             onClick={() => onEditTransaction(tx)}
                             aria-label={`Edit ${tx.title}`}
                             className="icon-btn hover:text-accent-text"
@@ -530,6 +658,24 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                                 </dd>
                               </div>
                             )}
+                            {validSplits(tx) && (
+                              <div className="col-span-2 min-w-0">
+                                <dt className="text-fg-subtle">Split across</dt>
+                                <dd className="mt-0.5 font-medium text-fg break-words">
+                                  {validSplits(tx)!
+                                    .map((p) => `${categoryNames.get(p.categoryId) ?? 'Uncategorized'} ${money(p.amount)}`)
+                                    .join(', ')}
+                                </dd>
+                              </div>
+                            )}
+                            {tx.type === 'expense' && tx.owed && (
+                              <div className="col-span-2 min-w-0">
+                                <dt className="text-fg-subtle">Your share {money(ownAmount(tx))}. Others owe</dt>
+                                <dd className="mt-0.5 font-medium text-fg break-words">
+                                  {tx.owed.map((s) => `${s.person} ${money(s.amount)}${settledIds.has(s.id) ? ' (paid back)' : ''}`).join(', ')}
+                                </dd>
+                              </div>
+                            )}
                             {tx.notes && (
                               <div className="col-span-2 min-w-0">
                                 <dt className="text-fg-subtle">Notes</dt>
@@ -543,23 +689,31 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                               </div>
                             )}
                           </dl>
-                          <div className={`flex flex-wrap gap-2 ${tx.receiptUrl ? '' : 'sm:hidden'}`}>
+                          <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
+                            <button onClick={() => repeatToday(tx)} className="btn btn-secondary px-2 sm:px-4">
+                              <Repeat size={15} aria-hidden="true" />
+                              Repeat today
+                            </button>
+                            <button onClick={() => onDuplicate(copyForToday(tx))} className="btn btn-secondary px-2 sm:hidden">
+                              <Copy size={15} aria-hidden="true" />
+                              Duplicate
+                            </button>
                             {tx.receiptUrl && (
                               <button
                                 onClick={() => setPreviewReceiptUrl(tx.receiptUrl || null)}
-                                className="btn btn-secondary flex-1 sm:flex-none"
+                                className="btn btn-secondary px-2 sm:px-4 max-sm:order-last max-sm:col-span-2"
                               >
                                 <ImageIcon size={15} aria-hidden="true" />
                                 View receipt
                               </button>
                             )}
-                            <button onClick={() => onEditTransaction(tx)} className="btn btn-secondary flex-1 sm:hidden">
+                            <button onClick={() => onEditTransaction(tx)} className="btn btn-secondary px-2 sm:hidden">
                               <Edit3 size={15} aria-hidden="true" />
                               Edit
                             </button>
                             <button
                               onClick={() => handleDelete(tx.id, tx.title)}
-                              className="btn btn-secondary flex-1 sm:hidden text-expense-text"
+                              className="btn btn-secondary px-2 sm:hidden text-expense-text"
                             >
                               <Trash2 size={15} aria-hidden="true" />
                               Delete

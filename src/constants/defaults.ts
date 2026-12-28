@@ -2,16 +2,18 @@ import { Category, Currency, PaymentMethodItem, RecurringTransaction, Transactio
 
 export const CURRENCIES: Currency[] = [
   { code: 'INR', symbol: '₹', name: 'Indian Rupee', position: 'prefix' },
-  // Additional currencies (commented out for now as requested):
-  // { code: 'USD', symbol: '$', name: 'US Dollar', position: 'prefix' },
-  // { code: 'EUR', symbol: '€', name: 'Euro', position: 'prefix' },
-  // { code: 'GBP', symbol: '£', name: 'British Pound', position: 'prefix' },
-  // { code: 'JPY', symbol: '¥', name: 'Japanese Yen', position: 'prefix' },
-  // { code: 'CAD', symbol: 'CA$', name: 'Canadian Dollar', position: 'prefix' },
-  // { code: 'AUD', symbol: 'A$', name: 'Australian Dollar', position: 'prefix' },
-  // { code: 'SGD', symbol: 'S$', name: 'Singapore Dollar', position: 'prefix' },
-  // { code: 'AED', symbol: 'AED', name: 'UAE Dirham', position: 'prefix' },
+  { code: 'USD', symbol: '$', name: 'US Dollar', position: 'prefix' },
+  { code: 'EUR', symbol: '€', name: 'Euro', position: 'prefix' },
+  { code: 'GBP', symbol: '£', name: 'British Pound', position: 'prefix' },
+  { code: 'JPY', symbol: '¥', name: 'Japanese Yen', position: 'prefix' },
+  { code: 'CAD', symbol: 'CA$', name: 'Canadian Dollar', position: 'prefix' },
+  { code: 'AUD', symbol: 'A$', name: 'Australian Dollar', position: 'prefix' },
+  { code: 'SGD', symbol: 'S$', name: 'Singapore Dollar', position: 'prefix' },
+  { code: 'AED', symbol: 'AED', name: 'UAE Dirham', position: 'prefix' },
 ];
+
+/** Ways to show a date. The first is the default. */
+export const DATE_FORMATS = ['MMM dd, yyyy', 'dd MMM yyyy', 'dd/MM/yyyy', 'MM/dd/yyyy', 'dd-MM-yyyy', 'yyyy-MM-dd'];
 
 export const DEFAULT_PAYMENT_METHODS: PaymentMethodItem[] = [
   { id: 'UPI', label: 'UPI / Online', icon: 'Smartphone', isDefault: true },

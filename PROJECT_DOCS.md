@@ -121,24 +121,27 @@ c:\Users\kitch\OneDrive\Documents\Expense Tracker\
     ├── __tests__/                    # Vitest unit tests and an in-memory fake of the Google APIs
     │
     ├── components/
-    │   ├── accounts/                 # AccountManager, AccountForm, DeleteAccountDialog
-    │   ├── analytics/                # AnalyticsReports, AccountSummary (per-account table)
+    │   ├── accounts/                 # AccountManager, AccountForm, CardDetails, ReconcileDialog, DeleteAccountDialog
+    │   ├── analytics/                # AnalyticsReports, AccountSummary (per-account table), SpendRanking
     │   ├── auth/LoginPortal.tsx      # Login gate, OAuth errors, offline mode, disconnect result
     │   ├── budgets/BudgetManager.tsx # Monthly limits and alerts
     │   ├── common/                   # AccountFilter, AccountSelect, PaymentMethodSelect, Dialog, Notice,
     │   │                             #   useTransactionDisplay, CategoryIcon, iconRegistry, ErrorBoundary,
     │   │                             #   CrashRecovery, MethodAccountFields, formStyles, EmptyState,
-    │   │                             #   PageSkeleton, ProgressBar, chartTheme, accountTiles
-    │   ├── dashboard/                # OverviewDashboard, SpendHero, StatCard, AccountStrip (balances and spending per account)
+    │   │                             #   PageSkeleton, ProgressBar, chartTheme, accountTiles,
+    │   │                             #   PendingSettlements, RuleForm, UndoToast
+    │   ├── dashboard/                # OverviewDashboard, SpendHero, StatCard, AccountStrip, BalanceTrend, MonthComparison
+    │   ├── goals/                    # GoalsManager, GoalDialogs
     │   ├── layout/                   # Header (sync status, menus), Navbar (icon rail and bottom bar), Brand
     │   ├── legal/                    # LegalPage (/privacy and /terms), LegalLinks
-    │   ├── modals/                   # Transaction, Recurring, Budget, Export, CsvImport, CsvPreviewTable
-    │   ├── recurring/RecurringManager.tsx
-    │   ├── settings/                 # SettingsView, DisconnectSection
-    │   └── transactions/             # TransactionList, MoveTransactionsDialog
+    │   ├── modals/                   # Transaction, Recurring, Budget, Export, CsvImport, CsvPreviewTable, QuickEntryBox,
+    │   │                             #   ShareFields, MonthlySummarySheet
+    │   ├── recurring/                # RecurringManager, CatchUpDialog
+    │   ├── settings/                 # SettingsView, RulesManager, DisconnectSection
+    │   └── transactions/             # TransactionList, MoveTransactionsDialog, BulkActionDialogs
     │
     ├── config/appConfig.ts           # App name, support email, legal date, Google permissions link
-    ├── constants/defaults.ts         # Default categories, payment methods, sample data
+    ├── constants/defaults.ts         # Default categories, payment methods, currencies, date formats, sample data
     │
     ├── context/
     │   ├── ExpenseContext.tsx        # Financial state, actions, filters, saving
@@ -157,11 +160,26 @@ c:\Users\kitch\OneDrive\Documents\Expense Tracker\
     │
     └── utils/
         ├── accounts.ts               # Balances, transfers, legacy migration, reassignment
+        ├── budgets.ts                # Overall cap, month totals, safe-to-spend
+        ├── bulkActions.ts            # Category, tag, delete and undo for many transactions
         ├── backup.ts                 # JSON backup and restore
+        ├── categoryRules.ts          # Rules that choose a category from the text
+        ├── creditCards.ts            # Statement cycle, due date, credit used
         ├── csvImport.ts              # CSV parsing, type detection, duplicate checks
         ├── dates.ts                  # Strict date parsing
-        ├── formatters.ts             # Currency, dates, payment method labels
+        ├── duplicate.ts              # Copying a transaction
+        ├── extras.ts                 # Fields kept in the Details tab
+        ├── filters.ts                # Amount range and receipt filters
+        ├── formatters.ts             # Currency, dates, hidden amounts, payment method labels
+        ├── goals.ts                  # Savings goal progress
+        ├── ics.ts                    # Calendar file for bills
         ├── idbStorage.ts             # IndexedDB per user, upgrades, sample data, wipe
+        ├── insights.ts               # Balance trend, month comparison, tags and payees
+        ├── monthlySummary.ts         # Figures for the printed summary
+        ├── quickEntryParser.ts       # Short text and bank messages
+        ├── reconcile.ts              # Balance adjustments
+        ├── recurring.ts              # Due dates, logging and skipping cycles
+        ├── shares.ts                 # Splits, own share, money owed by others
         └── storage.ts                # Settings and CSV export
 ```
 
@@ -200,7 +218,7 @@ flowchart TD
         AuthContext -->|Profile Lookup| UserInfoAPI[Google UserInfo v3 API]
         GoogleSheetsClient -->|Drive API v3: Find Spreadsheet| DriveAPI[Google Drive REST API]
         GoogleSheetsClient -->|Sheets API v4: batchGet, batchClear, batchUpdate| SheetsAPI[Google Sheets REST API]
-        DriveAPI --> TargetSheet[TrackWise Pro Spreadsheet\n9 Managed Tabs]
+        DriveAPI --> TargetSheet[TrackWise Pro Spreadsheet\n12 Managed Tabs]
         SheetsAPI --> TargetSheet
     end
 ```
@@ -250,16 +268,18 @@ flowchart TD
 ### 5.1 Browser Storage
 
 #### Financial data: IndexedDB (`src/utils/idbStorage.ts`)
-Database `trackwise_pro_db`, version 2 (version 2 added `accounts`). Every record is keyed by `[namespace, id]`, where the namespace is the signed-in email or `guest`. All collections keep soft-delete tombstones; the UI only shows active records.
+Database `trackwise_pro_db`, version 4 (version 2 added `accounts`, version 3 `rules`, version 4 `goals`). An upgrade only creates missing stores; existing records are not changed. Every record is keyed by `[namespace, id]`, where the namespace is the signed-in email or `guest`. All collections keep soft-delete tombstones; the UI only shows active records.
 
 | Object store | Contents | Synced to Google Sheets |
 | :--- | :--- | :--- |
 | `transactions` | Transaction ledger, including receipt images | Yes; large receipt photos go to Drive (see `Receipts` below) |
-| `budgets` | Monthly category limits | Yes |
+| `budgets` | Monthly category limits, and the overall cap (`categoryId` is `__overall__`) | Yes |
 | `recurring` | Recurring bills and income | Yes |
 | `accounts` | Bank, cash, credit card and wallet accounts | Yes |
 | `categories` | Default and custom categories | Yes |
 | `paymentMethods` | Default and custom payment methods | Yes |
+| `rules` | Text that chooses a category | Yes |
+| `goals` | Savings goals | Yes |
 
 Older `trackwise_*_v1` financial keys in `localStorage` are migrated into IndexedDB when a user's data loads.
 
@@ -281,7 +301,7 @@ Runs on every load and only touches records without an account, so it is safe to
 #### Settings and session: `localStorage`
 | Key | Description |
 | :--- | :--- |
-| `trackwise_settings_v1` | Currency, theme, and display preferences |
+| `trackwise_settings_v1` | Currency, theme, date format, decimals, and whether amounts are hidden. Each device has its own |
 | `trackwise_theme` | Theme read before React mounts |
 | `trackwise_init_<namespace>` | Prevents sample data from being added twice in offline mode |
 | `trackwise_dismiss_ios_tip` | Hides the iOS install tip |
@@ -298,7 +318,7 @@ Runs on every load and only touches records without an account, so it is safe to
 
 The refresh token is not in browser storage. It is kept in the `trackwise_refresh_token` HttpOnly cookie.
 
-### 5.2 Google Sheets 9-Tab Workbook Schema
+### 5.2 Google Sheets 12-Tab Workbook Schema
 
 The application creates and maintains a dedicated Google Sheets workbook entitled **`TrackWise Pro - Personal Finance`**. Missing/empty `Rev` cells on legacy sheets automatically default to `1`.
 
@@ -402,6 +422,14 @@ Expenses that use a custom payment method appear in neither view, but are always
 | `drive` | Larger photos | ID of an image file TrackWise creates in the user's Drive, using the same `drive.file` scope |
 | `local-only` | The upload failed | Empty; the user is warned and the next sync tries again |
 
+#### Sheets 10 to 12: `Rules`, `Goals` and `Details`
+These tabs are created when missing. No existing tab gained, lost or moved a column.
+- **`Rules`**: `ID`, `Pattern`, `Category ID`, `Created At`, `Updated At`, `Is Deleted`, `Rev`.
+- **`Goals`**: one row per savings goal, with the same revision columns.
+- **`Details`**: `ID`, `Kind`, `Record ID`, `Data`, `Updated At`, `Is Deleted`, `Rev`. `Data` is JSON with the newer fields of a transaction (`splits`, `owed`, `settles`), a recurring item (`transferToAccountId`) or an account (`creditLimit`, `statementDay`, `dueDay`). It has its own revision (`extraRev`), so an older app version that edits the record cannot erase these fields.
+
+Older app versions ignore the three tabs. They skip recurring transfers as unreadable rows, and show the overall cap as a budget with no known category.
+
 ---
 
 ## 6. Core Features & Implementation Details
@@ -413,43 +441,61 @@ Expenses that use a custom payment method appear in neither view, but are always
   - *Total Income Card*: Displays aggregated period income; expands on click in both mobile and desktop views to show an itemized breakdown of every income source.
   - *You Spent Block (`SpendHero`)*: Comes first. Shows the period's expenses and how much is left of this month's budgets across all accounts; expands on click to list every expense item.
   - *Top Category Card*: Highlights the highest spending category; expands on click to show all expenses in that category.
+- **Net Worth Trend**: The total, or one account's balance, at the end of each of the last 12 months. It is worked back from the balance now, so the last point always matches.
+- **This Month vs Last**: The top five categories compared with the same days of last month.
 - **Cash Flow Chart**: Recharts `BarChart` comparing income and expenses across periods.
 - **Category Spend Distribution**: Recharts `PieChart` / `DonutChart` displaying proportional spend breakdown.
 - **Recent Activity Ledger**: Quick-access list of recent transactions with inline edit/delete controls.
 
 ### 6.2 Transaction Management (`src/components/transactions/TransactionList.tsx` & `TransactionModal.tsx`)
-- **Advanced Filtering Engine**: Filter across search keywords, accounts, transaction types (`all`, `income`, `expense`, `transfer`), categories, payment methods, and date ranges.
+- **Advanced Filtering Engine**: Filter across search keywords, accounts, transaction types (`all`, `income`, `expense`, `transfer`), categories, payment methods, date ranges, amount range, and receipts.
 - **Multi-Field Sorting & Pagination**: Sort by date, amount, title, or category; paginate large ledgers smoothly.
 - **Decimal-Accurate Monetary Input**: Preserves exact paise/cents across input, storage, dashboard cards, and Google Sheets sync.
-- **Move to Another Account**: `Select` in the ledger picks income and expenses to move in one step, for example old credit card entries that migration placed in `UPI / Primary Bank`. Only entries shown by the current filters can be moved, and transfers are skipped. Payment methods no longer listed in Settings appear in the filter as "older entries".
+- **Bulk Actions**: `Select` in the ledger picks entries shown by the current filters. The logic is in `src/utils/bulkActions.ts`. Each action is one state update, so it makes one IndexedDB transaction and one sync, however many rows it changes.
+  - **Move account** moves income and expenses, for example old credit card entries that migration placed in `UPI / Primary Bank`. Transfers are skipped.
+  - **Category** needs only expenses or only income, and offers the categories that fit.
+  - **Add tag** keeps existing tags and skips entries that already have the tag.
+  - **Delete** asks first, then offers **Undo** for 10 seconds, also on other pages. Undo restores entries as a newer version, so it works even after the deletion has synced.
+- **Quick Entry**: Reads short text (`250 lunch gpay`) or a pasted bank message on the device, and fills in the form for the user to check.
+- **Duplicate and Repeat Today**: Open a filled-in copy, or save one with today's date.
+- **Splits and Shares**: An expense can be split across categories, and parts of it can be owed by others. Balances use the full amount. Income, spending and budgets use only the user's own share. A payback changes the balance but is not income.
+- **Older Payment Methods**: Payment methods no longer listed in Settings appear in the filter as "older entries".
 - **Tagging & Notes**: Structured metadata tags and notes per transaction.
 - **Ledger Rows**: A row shows the title, category, account and amount. Opening it shows the payment method, notes, tags and receipt, and on phones also Edit and Delete.
 - **Filters on Phones**: Search and period stay visible. The other filters and the sort order open with **Filters**, which shows how many are set.
 
 ### 6.3 Budgeting & Financial Guardrails (`src/components/budgets/BudgetManager.tsx` & `BudgetModal.tsx`)
 - **Dynamic Progress Meters**: Color-coded utilization bars (`< 70%` Emerald, `70%–90%` Amber, `> 90%` Rose).
+- **Month Selector**: Shows spending in earlier months against today's limits. Past limits are not stored.
+- **Overall Cap**: An optional limit on all spending, separate from category budgets.
+- **Safe to Spend Today**: What is left of the cap, or of all category budgets if there is no cap, divided by the days left including today. Never below 0.
 - **Threshold Alerts**: Visual warning badges when spending approaches or passes a limit.
 
 ### 6.4 Recurring Bills & Subscriptions (`src/components/recurring/RecurringManager.tsx` & `RecurringModal.tsx`)
 - **Frequency Scheduling**: Supports `daily`, `weekly`, `monthly`, and `yearly` recurrences with due-date countdowns and header overdue badges.
-- **One-Click Settlement**: Logs a recurring bill directly as a transaction and advances `nextDueDate`.
+- **Logging**: Mark Paid logs one cycle, and Skip moves the due date on without logging. When several cycles are overdue, the user chooses one or all. Nothing is logged automatically.
+- **Transfers**: A recurring item can be a transfer, such as a card payment.
+- **Export to Calendar**: An `.ics` file with a repeating event per active bill and a reminder at 9 am the day before. It is a copy, so it must be exported again after bills change.
 - **Full Cloud Sync**: Syncs bidirectionally with the dedicated `'Recurring Bills'` Google Sheet tab across devices.
 
 ### 6.5 Financial Analytics & Reporting (`src/components/analytics/AnalyticsReports.tsx`)
 - **Account Summary**: Income, expenses, transfers in and out, and current balance per account, with a combined row.
 - **Payment Method and Category Breakdown**: Distribution across all payment methods and a category analytics matrix.
+- **Top Merchants and Tags**: Spending by title and by tag. An expense with several tags counts under each.
 - **Day-of-Week Spending**: Bar chart showing which days have the most spending.
 
 ### 6.6 Header, Navigation & Resilient Avatars (`src/components/layout/Header.tsx` & `Navbar.tsx`)
 - **Cloud Sync Status Pill**: Displays live states (`Synced`, `Syncing...`, `Not synced` with a retry, `Reconnect` on token expiry, or `Sign in to Backup` in offline mode).
 - **Resilient Google Profile Avatars**: Renders user photos with `referrerPolicy="no-referrer"` (preventing Google CDN `403` blocks) and automatic `onError` fallback to an initial badge in both `Header.tsx` and `SettingsView.tsx`.
-- **Navigation**: From 1024 px wide, a floating icon rail lists every page. Below that, a bottom bar holds Home, Ledger, the add button, Budgets and More. **More** opens Accounts, Subscriptions & Bills, Analytics & Insights, and Settings.
+- **Hide Amounts**: The eye button shows `₹••••` in place of amounts. Exports, and amounts being typed or imported, are not masked.
+- **Navigation**: From 1024 px wide, a floating icon rail lists every page. Below that, a bottom bar holds Home, Ledger, the add button, Budgets and More. **More** opens Accounts, Goals, Subscriptions & Bills, Analytics & Insights, and Settings.
 - **Global Shortcuts**: Keyboard shortcuts (`N` or `Ctrl/Cmd+K`) open the Add Transaction modal from anywhere.
 
 ### 6.7 Data Portability & Settings (`src/components/settings/SettingsView.tsx`, `CsvImportModal.tsx`, `ExportModal.tsx`)
-- **Export**: `.csv` by period, account and type, and a full `.json` backup.
+- **Export**: `.csv` by period, account and type, a one-page monthly summary to print or save as PDF, and a full `.json` backup.
+- **Currency and Dates**: Nine currencies and six date formats. Changing the currency does not convert amounts.
 - **Locked Production OAuth Config**: The custom Client ID input is intentionally omitted from Settings UI so users cannot break cloud sync by misconfiguring credentials.
-- **Wipe Data**: Deletes all transactions, budgets and recurring items, on this device and in the Sheet. Accounts and categories are kept, and every opening balance is reset to 0.
+- **Wipe Data**: Deletes all transactions, budgets, recurring items and goals, on this device and in the Sheet. Accounts and categories are kept, and every opening balance is reset to 0.
 - **Disconnect Google & Clear Local Data**: After confirmation, revokes Google access, erases every user's TrackWise data in the browser, and reloads all open tabs. The Sheet and receipt files stay in the user's Drive. If Google does not confirm the revocation, the login screen links to the Google permissions page.
 - **Sample Data**: Added only in offline mode, never for a signed-in user.
 
@@ -629,6 +675,7 @@ Structured for zero-configuration continuous deployment on [Vercel](https://verc
 - [x] **Stage 1 Hardening** (v2.0.0, on `stage-1-hardening`, not yet deployed to `main`):
   - Payment method and account rules, bulk move, offline launch, and crash recovery with backup.
   - Icon bundle reduced from 780 kB to 34 kB, and GitHub Actions checks.
+- [x] **Feature batch** (on `v2-feature-batch`, not yet deployed): bulk actions, category rules, recurring transfers and catch-up, duplicate, quick entry, credit cards, reconciliation, goals, splits and shares, budget cap, new insights, hidden amounts, more filters, calendar and PDF export, currencies and date formats.
 - [x] **PWA Optimization & Service Worker**:
   - Service Worker with strict network-only bypass for all `/api/*` endpoints.
   - Clean PNG icons (`icon-192.png`, `icon-512.png`, `apple-touch-icon.png`) declared with separate `any` and `maskable` purposes, preventing launcher icon corruption on Android and iOS.
@@ -643,9 +690,9 @@ Structured for zero-configuration continuous deployment on [Vercel](https://verc
    - `VITE_GOOGLE_CLIENT_ID`: Public Google OAuth 2.0 Web Client ID.
    - `GOOGLE_CLIENT_SECRET`: Private client secret configured in `.env` (for local Vite dev) and in Vercel Project Settings → Environment Variables (for serverless token exchange and refresh).
 
-### 8.3 Status Check: December 28, 2026
+### 8.3 Status Check: December 29, 2026
 - `npm run build` (TypeScript check and Vite build) passes.
-- `npm test` passes: 106 tests covering balances, transfers, migration, payment method rules, bulk moves, crash backups, CSV import, Sheet reading and writing, merging, and full sync cycles against a fake Google API.
+- `npm test` passes: 289 tests covering balances, budgets, splits, goals, cards, recurring items, quick entry, calendar and summary exports, currencies, transfers, migration, payment method rules, bulk actions and undo, crash backups, CSV import, Sheet reading and writing, merging, and full sync cycles against a fake Google API.
 - The main flows were also checked in Microsoft Edge with a simulated Google backend. Sign-in, sync, Drive uploads and token revocation have **not** been tested against real Google services.
 - Offline launch, updating to a new release, bulk move and crash recovery were checked in Microsoft Edge on Windows, not on a phone.
 
@@ -653,6 +700,8 @@ Structured for zero-configuration continuous deployment on [Vercel](https://verc
 
 **Sync**
 - [ ] **Mixed versions:** a device still running the two-wallet version does not understand accounts or transfers. Update every device before adding accounts.
+- [ ] **Newer fields:** update every device before using recurring transfers. An older version skips them.
+- [ ] **Bills due on the 29th to 31st:** when logged one at a time, the due date can stay on the shorter month's last day.
 - [ ] **Sample data from earlier versions:** samples that an earlier version already merged into a user's Sheet are not removed automatically.
 
 **Launch requirements**
@@ -664,11 +713,11 @@ Structured for zero-configuration continuous deployment on [Vercel](https://verc
 
 ### 8.5 Roadmap
 1. **Foundation:** built (Stage 1). The open items above remain.
-2. **Fast entry** (not started): typed, voice, and pasted-SMS entry using one shared parser. Public launch follows this step.
+2. **Fast entry:** typed and pasted-message entry are built. Voice is not started.
 3. **Android app** (not started): capture payment notifications, with the user approving each entry.
-4. **Extras** (not started): safe-to-spend amount, subscription alerts, and shared household tracking.
+4. **Extras:** safe-to-spend is built. Subscription alerts and shared household tracking are not started.
 
-**Later ideas:** multi-currency support, biometric app lock, PDF monthly statements, and bank sync through Account Aggregator (needs a licence or regulated partner).
+**Later ideas:** currency conversion, biometric app lock, and bank sync through Account Aggregator (needs a licence or regulated partner).
 
 ---
 *End of Document. Last checked against the code on December 28, 2026.*

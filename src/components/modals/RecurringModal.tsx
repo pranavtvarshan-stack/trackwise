@@ -2,7 +2,9 @@ import React, { useState, useEffect } from 'react';
 import { X } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
 import { optionDot } from '../common/optionDot';
-import { EntryType, PaymentMethod, RecurringTransaction } from '../../types';
+import { PaymentMethod, RecurringTransaction, TransactionType } from '../../types';
+import { AccountSelect } from '../common/AccountSelect';
+import { LABEL_CLASS } from '../common/formStyles';
 import { MethodAccountFields } from '../common/MethodAccountFields';
 import { alignPaymentMethod, defaultPaymentMethodFor, isCashMethod, methodFitsAccount } from '../../utils/accounts';
 import { format } from 'date-fns';
@@ -23,10 +25,11 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
 
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
-  const [type, setType] = useState<EntryType>('expense');
+  const [type, setType] = useState<TransactionType>('expense');
   const [categoryId, setCategoryId] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('UPI');
   const [accountId, setAccountId] = useState('');
+  const [transferToAccountId, setTransferToAccountId] = useState('');
   const [wasCorrected, setWasCorrected] = useState(false);
   const [frequency, setFrequency] = useState<'daily' | 'weekly' | 'monthly' | 'yearly'>('monthly');
   const [nextDueDate, setNextDueDate] = useState(format(new Date(), 'yyyy-MM-dd'));
@@ -44,6 +47,15 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
     setError('');
   };
 
+  const accountType = (id: string) => accounts.find((a) => a.id === id)?.type;
+
+  // A transfer can leave any account, so a pair that was fine there may not fit a bill
+  const chooseType = (next: TransactionType) => {
+    setType(next);
+    setError('');
+    if (next !== 'transfer') setPaymentMethod(alignPaymentMethod(paymentMethod, accountType(accountId)));
+  };
+
   // Fill the form only when it opens. A background sync must not reset what is being typed.
   useEffect(() => {
     if (!isOpen) return;
@@ -57,9 +69,10 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
       setCategoryId(recurringToEdit.categoryId);
       // The account decides the balances, so if the pair does not fit, correct the method instead
       const savedMethod = normalizePaymentMethod(recurringToEdit.paymentMethod);
-      const method = alignPaymentMethod(savedMethod, accounts.find((a) => a.id === recurringToEdit.accountId)?.type);
+      const method = alignPaymentMethod(savedMethod, accountType(recurringToEdit.accountId));
       setPaymentMethod(method);
-      setWasCorrected(method !== savedMethod);
+      setWasCorrected(recurringToEdit.type !== 'transfer' && method !== savedMethod);
+      setTransferToAccountId(recurringToEdit.transferToAccountId ?? '');
       setFrequency(recurringToEdit.frequency);
       setNextDueDate(recurringToEdit.nextDueDate);
       setNotes(recurringToEdit.notes || '');
@@ -67,6 +80,7 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
       setTitle('');
       setAmount('');
       setType('expense');
+      setTransferToAccountId('');
       setAccountId(defaultAccount?.id ?? '');
       setPaymentMethod(defaultPaymentMethodFor(defaultAccount?.type));
       setFrequency('monthly');
@@ -77,6 +91,7 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
   }, [recurringToEdit, isOpen]);
 
   useEffect(() => {
+    if (type === 'transfer') return;
     if (!categoryId || !availableCategories.some((c) => c.id === categoryId)) {
       if (availableCategories.length > 0) {
         setCategoryId(availableCategories[0].id);
@@ -89,6 +104,7 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const numAmount = parseFloat(amount);
+    const isTransfer = type === 'transfer';
     if (!title.trim()) {
       setError('Please provide a name or subscription title.');
       return;
@@ -98,11 +114,15 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
       return;
     }
     if (!accountId) {
-      setError('Please choose an account.');
+      setError(isTransfer ? 'Please choose the account the money leaves.' : 'Please choose an account.');
+      return;
+    }
+    if (isTransfer && (!transferToAccountId || transferToAccountId === accountId)) {
+      setError('Please choose a different account for the money to go to.');
       return;
     }
     const account = accounts.find((a) => a.id === accountId);
-    if (!account || !methodFitsAccount(paymentMethod, account.type)) {
+    if (!isTransfer && (!account || !methodFitsAccount(paymentMethod, account.type))) {
       setError(
         isCashMethod(paymentMethod)
           ? 'Cash payments need a cash account. Choose one, or change the payment method.'
@@ -110,38 +130,25 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
       );
       return;
     }
-    if (!categoryId) {
+    if (!isTransfer && !categoryId) {
       setError('Please choose a category.');
       return;
     }
 
-    if (recurringToEdit) {
-      updateRecurring(recurringToEdit.id, {
-        title: title.trim(),
-        amount: numAmount,
-        type,
-        categoryId,
-        accountId,
-        paymentMethod,
-        frequency,
-        nextDueDate,
-        notes: notes.trim(),
-      });
-    } else {
-      addRecurring({
-        title: title.trim(),
-        amount: numAmount,
-        type,
-        categoryId,
-        accountId,
-        paymentMethod,
-        frequency,
-        nextDueDate,
-        startDate: format(new Date(), 'yyyy-MM-dd'),
-        active: true,
-        notes: notes.trim(),
-      });
-    }
+    const values = {
+      title: title.trim(),
+      amount: numAmount,
+      type,
+      categoryId: isTransfer ? '' : categoryId,
+      accountId,
+      transferToAccountId: isTransfer ? transferToAccountId : undefined,
+      paymentMethod,
+      frequency,
+      nextDueDate,
+      notes: notes.trim(),
+    };
+    if (recurringToEdit) updateRecurring(recurringToEdit.id, values);
+    else addRecurring({ ...values, startDate: format(new Date(), 'yyyy-MM-dd'), active: true });
 
     onClose();
   };
@@ -151,7 +158,7 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
       <div role="dialog" aria-modal="true" aria-labelledby="recurringModal-title" className="animate-sheet bg-surface rounded-t-3xl sm:rounded-2xl shadow-overlay max-w-lg w-full max-h-[92dvh] sm:max-h-[88vh] flex flex-col overflow-hidden border border-line pb-safe sm:pb-0">
         <div className="flex items-center justify-between px-5 sm:px-6 py-3.5 sm:py-4 border-b border-line">
           <h2 id="recurringModal-title" className="text-base sm:text-xl font-semibold text-fg">
-            {recurringToEdit ? 'Edit Recurring / Subscription' : 'Add Recurring Payment / Income'}
+            {recurringToEdit ? 'Edit Recurring / Subscription' : 'Add Recurring Item'}
           </h2>
           <button
             onClick={onClose}
@@ -174,29 +181,26 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
             <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
               Type
             </label>
-            <div className="grid grid-cols-2 gap-2 p-1 bg-muted rounded-xl">
-              <button
-                type="button"
-                onClick={() => setType('expense')}
-                className={`py-2 text-sm font-semibold rounded-lg transition-colors ${
-                  type === 'expense'
-                    ? 'bg-expense text-white'
-                    : 'text-fg-muted hover:text-fg'
-                }`}
-              >
-                Recurring Bill (-)
-              </button>
-              <button
-                type="button"
-                onClick={() => setType('income')}
-                className={`py-2 text-sm font-semibold rounded-lg transition-colors ${
-                  type === 'income'
-                    ? 'bg-income text-white'
-                    : 'text-fg-muted hover:text-fg'
-                }`}
-              >
-                Recurring Income (+)
-              </button>
+            <div className="grid grid-cols-3 gap-2 p-1 bg-muted rounded-xl">
+              {(
+                [
+                  ['expense', 'Bill (-)', 'bg-expense'],
+                  ['income', 'Income (+)', 'bg-income'],
+                  ['transfer', 'Transfer', 'bg-accent'],
+                ] as const
+              ).map(([value, label, tone]) => (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => chooseType(value)}
+                  aria-pressed={type === value}
+                  className={`py-2 text-sm font-semibold rounded-lg transition-colors ${
+                    type === value ? `${tone} text-white` : 'text-fg-muted hover:text-fg'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
           </div>
 
@@ -206,7 +210,7 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
             </label>
             <input
               type="text"
-              placeholder="e.g. Netflix, Rent, Gym, Cloud Hosting"
+              placeholder={type === 'transfer' ? 'e.g. SIP, recurring deposit, card autopay' : 'e.g. Netflix, Rent, Gym, Cloud Hosting'}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
@@ -248,6 +252,7 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
           </div>
 
           <div className="grid grid-cols-2 gap-4">
+            {type !== 'transfer' && (
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
                 Category *
@@ -264,6 +269,7 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
                 ))}
               </select>
             </div>
+            )}
 
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
@@ -279,6 +285,35 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
             </div>
           </div>
 
+          {type === 'transfer' ? (
+            <div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="rec-from" className={LABEL_CLASS}>From account *</label>
+                  <AccountSelect
+                    id="rec-from"
+                    value={accountId}
+                    onChange={(id) => choosePair(alignPaymentMethod(paymentMethod, accountType(id)), id)}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="rec-to" className={LABEL_CLASS}>To account *</label>
+                  <AccountSelect
+                    id="rec-to"
+                    value={transferToAccountId === accountId ? '' : transferToAccountId}
+                    onChange={(id) => {
+                      setTransferToAccountId(id);
+                      setError('');
+                    }}
+                    excludeId={accountId}
+                  />
+                </div>
+              </div>
+              <p className="mt-1.5 text-xs text-fg-muted">
+                For SIPs, deposits and card payments. It does not count as income or an expense.
+              </p>
+            </div>
+          ) : (
           <MethodAccountFields
             idPrefix="rec"
             paymentMethod={paymentMethod}
@@ -286,6 +321,7 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
             onChange={choosePair}
             wasCorrected={wasCorrected}
           />
+          )}
 
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
@@ -312,7 +348,7 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
               type="submit"
               className="btn btn-primary"
             >
-              {recurringToEdit ? 'Save Changes' : 'Add Subscription'}
+              {recurringToEdit ? 'Save Changes' : 'Add'}
             </button>
           </div>
         </form>

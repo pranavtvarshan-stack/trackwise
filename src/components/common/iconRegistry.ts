@@ -22,6 +22,7 @@ import {
   Music,
   Plane,
   Shirt,
+  Scale,
   ShoppingBag,
   ShoppingCart,
   Smartphone,
@@ -41,7 +42,7 @@ import {
  */
 const ICONS = new Map<string, LucideIcon>(Object.entries({
   Activity, ArrowLeftRight, Banknote, BookOpen, Briefcase, Building2, Camera, Car, Coffee, Coins,
-  CreditCard, Film, Fuel, Gift, Heart, HelpCircle, Home, Landmark, Laptop, Music, Plane, Shirt,
+  CreditCard, Film, Fuel, Gift, Heart, HelpCircle, Home, Landmark, Laptop, Music, Plane, Scale, Shirt,
   ShoppingBag, ShoppingCart, Smartphone, Smile, Tag, TrendingUp, Utensils, Wallet, Wifi, Zap,
   Tool: Wrench, // the name offered in Settings
 }));

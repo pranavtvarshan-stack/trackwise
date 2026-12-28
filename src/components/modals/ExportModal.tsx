@@ -1,18 +1,21 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { flushSync } from 'react-dom';
 import { 
   Download, 
   X, 
   Calendar, 
   FileSpreadsheet, 
+  Printer,
   Check,
   Layers,
-  Landmark,
-  ArrowRight
+  Landmark
 } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
 import { FIELD_CLASS } from '../common/formStyles';
 import { formatCurrency } from '../../utils/formatters';
 import { exportTransactionsAsCSV } from '../../utils/storage';
+import { buildMonthlySummary, MonthlySummary, summaryMonths } from '../../utils/monthlySummary';
+import { MonthlySummarySheet } from './MonthlySummarySheet';
 import { DateRangePreset, FilterState } from '../../types';
 import { computeTotals, filterByAccount } from '../../utils/accounts';
 import { 
@@ -40,6 +43,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
     settings, 
     filters,
     budgets,
+    overallBudget,
     accounts,
     accountBalances,
     totalBalance
@@ -51,10 +55,18 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
   const [selectedType, setSelectedType] = useState<FilterState['type']>('all');
   const [selectedAccount, setSelectedAccount] = useState<string>('all');
   const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [mode, setMode] = useState<'csv' | 'summary'>('csv');
+  const today = format(new Date(), 'yyyy-MM-dd');
+  const [summaryMonth, setSummaryMonth] = useState(today.slice(0, 7));
+  const [sheet, setSheet] = useState<MonthlySummary | null>(null);
+  const months = useMemo(() => summaryMonths(transactions, today), [transactions, today]);
 
   // Sync initial period from global filters whenever modal opens
   useEffect(() => {
+    if (!isOpen) setSheet(null);
     if (isOpen) {
+      setMode('csv');
+      setSummaryMonth(format(new Date(), 'yyyy-MM'));
       setSelectedPeriod(filters.dateRange || 'this_month');
       setCustomStart(filters.customStartDate || format(subDays(new Date(), 30), 'yyyy-MM-dd'));
       setCustomEnd(filters.customEndDate || format(new Date(), 'yyyy-MM-dd'));
@@ -164,7 +176,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
         categories,
         paymentMethods,
         accounts,
-        budgets,
+        budgets: overallBudget ? [...budgets, overallBudget] : budgets,
         accountBalances,
         totalBalance,
         periodName: periodLabel,
@@ -191,6 +203,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
     }
   };
 
+  const handlePrint = () => {
+    // The page must exist before the print window opens. It stays until this dialog closes, because
+    // some phones return from print() before they have drawn it.
+    flushSync(() => setSheet(buildMonthlySummary(summaryMonth, today, { transactions, accounts, categories })));
+    const title = document.title;
+    document.title = `TrackWise summary ${summaryMonth}`; // suggested as the PDF's file name
+    window.print();
+    document.title = title;
+  };
+
   if (!isOpen) return null;
 
   const PERIOD_OPTIONS: { id: DateRangePreset; label: string; desc: string }[] = [
@@ -212,8 +234,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
               <FileSpreadsheet size={18} className="sm:w-5 sm:h-5" />
             </div>
             <div>
-              <h2 id="exportModal-title" className="text-base sm:text-lg font-semibold text-fg">Export Financial Data (CSV)</h2>
-              <p className="text-xs text-fg-subtle">Ledger, expenses by account with totals, budgets and account balances</p>
+              <h2 id="exportModal-title" className="text-base sm:text-lg font-semibold text-fg">Export Financial Data</h2>
+              <p className="text-xs text-fg-subtle">
+                {mode === 'csv'
+                  ? 'Ledger, expenses by account with totals, budgets and account balances'
+                  : 'One page with totals, categories and account balances'}
+              </p>
             </div>
           </div>
           <button
@@ -227,6 +253,45 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
 
         {/* Content */}
         <div className="p-4 sm:p-6 overflow-y-auto space-y-4 sm:space-y-5 flex-1">
+          <div role="group" aria-label="Format" className="grid grid-cols-2 gap-1 p-1 rounded-full bg-strong/60">
+            {([['csv', 'Spreadsheet (CSV)'], ['summary', 'Summary (PDF)']] as const).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setMode(id)}
+                aria-pressed={mode === id}
+                className={`min-h-[40px] px-2 rounded-full text-xs font-semibold transition-colors ${
+                  mode === id ? 'bg-hero text-hero-fg' : 'text-fg-muted hover:text-fg'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {mode === 'summary' ? (
+            <div className="space-y-2">
+              <label htmlFor="summary-month" className="text-xs font-semibold text-fg flex items-center gap-1.5">
+                <Calendar size={14} className="text-accent-text" />
+                Month
+              </label>
+              <select
+                id="summary-month"
+                value={summaryMonth}
+                onChange={(e) => setSummaryMonth(e.target.value)}
+                className={FIELD_CLASS}
+              >
+                {months.map((m) => (
+                  <option key={m} value={m}>{format(parseISO(`${m}-01`), 'MMMM yyyy')}</option>
+                ))}
+              </select>
+              <p className="text-xs text-fg-muted">
+                Your print window opens next. To keep a file, choose "Save as PDF" as the printer. The page shows real
+                amounts even while amounts are hidden in the app.
+              </p>
+            </div>
+          ) : (
+          <>
           {/* Period Selection */}
           <div className="space-y-2">
             <label className="text-xs font-semibold text-fg flex items-center gap-1.5">
@@ -364,7 +429,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
               </div>
             </div>
           </div>
+          </>
+          )}
         </div>
+        {sheet && <MonthlySummarySheet summary={sheet} currency={settings.currency} />}
 
         {/* Footer */}
         <div className="px-6 py-4 bg-muted border-t border-line flex items-center justify-between gap-3">
@@ -376,6 +444,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
             Cancel
           </button>
 
+          {mode === 'summary' ? (
+            <button type="button" onClick={handlePrint} className="btn btn-primary">
+              <Printer size={15} aria-hidden="true" />
+              <span>Print or Save PDF</span>
+            </button>
+          ) : (
           <button
             type="button"
             onClick={handleDownload}
@@ -389,6 +463,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
             <Download size={15} />
             <span>{isExporting ? 'Preparing CSV...' : `Export ${matchingTransactions.length} Transaction(s)`}</span>
           </button>
+          )}
         </div>
       </div>
     </div>

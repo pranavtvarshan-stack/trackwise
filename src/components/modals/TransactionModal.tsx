@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { X, Upload, Trash2, Plus, Tag as TagIcon } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
 import { optionDot } from '../common/optionDot';
@@ -14,20 +14,33 @@ import {
 } from '../../utils/accounts';
 import { LABEL_CLASS } from '../common/formStyles';
 import { format } from 'date-fns';
-import { normalizePaymentMethod } from '../../utils/formatters';
+import { normalizePaymentMethod, roundMoney } from '../../utils/formatters';
+import { settlements, validSplits } from '../../utils/shares';
+import { OwedFields, OwedRow, rowTotal, SplitFields, SplitRow } from './ShareFields';
+import { QuickEntry } from '../../utils/quickEntryParser';
+import { QuickEntryBox } from './QuickEntryBox';
+import { TransactionDraft } from '../../utils/duplicate';
 
 interface TransactionModalProps {
   isOpen: boolean;
   onClose: () => void;
   transactionToEdit?: Transaction | null;
+  /** Starting values for a new transaction. */
+  draft?: TransactionDraft | null;
+  /** Puts the cursor in the quick entry box. */
+  startWithQuickEntry?: boolean;
 }
+
+const newShareId = (): string => `owed_${crypto.randomUUID?.() ?? `${Date.now()}_${Math.random().toString(36).slice(2, 9)}`}`;
 
 export const TransactionModal: React.FC<TransactionModalProps> = ({
   isOpen,
   onClose,
   transactionToEdit,
+  draft,
+  startWithQuickEntry = false,
 }) => {
-  const { categories, accounts, defaultAccount, filters, addTransaction, updateTransaction, settings } = useExpense();
+  const { categories, accounts, transactions, defaultAccount, filters, addTransaction, updateTransaction, settings } = useExpense();
 
   const [type, setType] = useState<TransactionType>('expense');
   const [title, setTitle] = useState('');
@@ -38,6 +51,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const [accountId, setAccountId] = useState('');
   const [wasCorrected, setWasCorrected] = useState(false);
   const [transferToAccountId, setTransferToAccountId] = useState('');
+  const [isSplit, setIsSplit] = useState(false);
+  const [splitRows, setSplitRows] = useState<SplitRow[]>([]);
+  const [owedRows, setOwedRows] = useState<OwedRow[]>([]);
   const [notes, setNotes] = useState('');
   const [receiptUrl, setReceiptUrl] = useState<string | undefined>(undefined);
   const [tags, setTags] = useState<string[]>([]);
@@ -61,9 +77,32 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   // A transfer can leave any account, so a pair that was fine there may not fit an expense
   const chooseType = (next: TransactionType) => {
     setType(next);
+    if (next !== type) setIsSplit(false);
     setError('');
     if (next !== 'transfer') setPaymentMethod(alignPaymentMethod(paymentMethod, accountType(accountId)));
   };
+
+  // Categories for income and expenses differ, so a split cannot follow a change of type
+  const toggleSplit = (on: boolean) => {
+    setIsSplit(on);
+    setError('');
+    if (!on) return;
+    const other = availableCategories.find((c) => c.id !== categoryId)?.id ?? categoryId;
+    setSplitRows([
+      { categoryId, amount: '' },
+      { categoryId: other, amount: '' },
+    ]);
+  };
+
+  const paidBack = useMemo(
+    () =>
+      new Map(
+        (transactionToEdit?.owed ? settlements(transactions) : [])
+          .filter((s) => s.tx.id === transactionToEdit?.id && s.paid > 0)
+          .map((s) => [s.share.id, s.paid])
+      ),
+    [transactions, transactionToEdit]
+  );
 
   // Fill the form only when it opens. A background sync must not reset what is being typed.
   useEffect(() => {
@@ -71,41 +110,34 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     setError('');
     setTagInput('');
     setWasCorrected(false);
-    if (transactionToEdit) {
-      setType(transactionToEdit.type);
-      setTitle(transactionToEdit.title);
-      setAmount(transactionToEdit.amount.toString());
-      setCategoryId(transactionToEdit.categoryId);
-      setDate(transactionToEdit.date);
-      // The account decides the balances, so if the pair does not fit, correct the method instead
-      const savedMethod = normalizePaymentMethod(transactionToEdit.paymentMethod);
-      const method =
-        transactionToEdit.type === 'transfer'
-          ? savedMethod
-          : alignPaymentMethod(savedMethod, accountType(transactionToEdit.accountId));
-      setPaymentMethod(method);
-      setWasCorrected(method !== savedMethod);
-      setAccountId(transactionToEdit.accountId);
-      setTransferToAccountId(transactionToEdit.transferToAccountId ?? '');
-      setNotes(transactionToEdit.notes || '');
-      setReceiptUrl(transactionToEdit.receiptUrl);
-      setTags(transactionToEdit.tags || []);
-    } else {
-      setType('expense');
-      setTitle('');
-      setAmount('');
-      setDate(format(new Date(), 'yyyy-MM-dd'));
-      // Start with the account being viewed, if there is one
-      const account = accounts.find((a) => a.id === filters.accountId && isUsableAccount(a)) ?? defaultAccount;
-      setAccountId(account?.id ?? '');
-      setTransferToAccountId('');
-      setPaymentMethod(defaultPaymentMethodFor(account?.type));
-      setNotes('');
-      setReceiptUrl(undefined);
-      setTags([]);
-    }
+    const source: TransactionDraft = transactionToEdit ?? draft ?? {};
+    const nextType = source.type ?? 'expense';
+    // Start with the account being viewed, if there is one
+    const startAccount = accounts.find((a) => a.id === filters.accountId && isUsableAccount(a)) ?? defaultAccount;
+    const nextAccountId = source.accountId ?? startAccount?.id ?? '';
+    // The account decides the balances, so if the pair does not fit, correct the method instead
+    const savedMethod = source.paymentMethod
+      ? normalizePaymentMethod(source.paymentMethod)
+      : defaultPaymentMethodFor(accountType(nextAccountId));
+    const method = nextType === 'transfer' ? savedMethod : alignPaymentMethod(savedMethod, accountType(nextAccountId));
+    setType(nextType);
+    setTitle(source.title ?? '');
+    setAmount(source.amount?.toString() ?? '');
+    if (source.categoryId !== undefined) setCategoryId(source.categoryId);
+    setDate(source.date ?? format(new Date(), 'yyyy-MM-dd'));
+    setPaymentMethod(method);
+    setWasCorrected(method !== savedMethod);
+    setAccountId(nextAccountId);
+    setTransferToAccountId(source.transferToAccountId ?? '');
+    const parts = source.splits && validSplits({ type: nextType, amount: source.amount ?? 0, splits: source.splits });
+    setIsSplit(Boolean(parts));
+    setSplitRows((parts ?? []).map((s) => ({ categoryId: s.categoryId, amount: String(s.amount) })));
+    setOwedRows((source.owed ?? []).map((s) => ({ ...s, amount: String(s.amount) })));
+    setNotes(source.notes ?? '');
+    setReceiptUrl(source.receiptUrl);
+    setTags(source.tags ?? []);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [transactionToEdit, isOpen]);
+  }, [transactionToEdit, draft, isOpen]);
 
   // Set default category when type changes if current category isn't matching
   useEffect(() => {
@@ -118,6 +150,20 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   }, [type, availableCategories, categoryId]);
 
   if (!isOpen) return null;
+
+  const fillFrom = (entry: QuickEntry) => {
+    setError('');
+    setWasCorrected(false);
+    setType(entry.type);
+    setAmount(entry.amount?.toString() ?? '');
+    setTitle(entry.title ?? '');
+    setDate(entry.date ?? format(new Date(), 'yyyy-MM-dd'));
+    setPaymentMethod(entry.paymentMethod);
+    setAccountId(entry.accountId ?? '');
+    setTransferToAccountId(entry.transferToAccountId ?? '');
+    setCategoryId(entry.categoryId ?? '');
+    setIsSplit(false);
+  };
 
   const handleAddTag = () => {
     const trimmed = tagInput.trim().toLowerCase();
@@ -175,8 +221,28 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       );
       return;
     }
-    if (!isTransfer && !categoryId) {
+    if (!isTransfer && !isSplit && !categoryId) {
       setError('Please choose a category.');
+      return;
+    }
+    const splits = !isTransfer && isSplit ? splitRows.map((r) => ({ ...r, amount: roundMoney(parseFloat(r.amount)) })) : undefined;
+    if (splits) {
+      if (splits.some((s) => !(s.amount > 0) || !availableCategories.some((c) => c.id === s.categoryId))) {
+        setError('Give each part of the split a category and an amount above 0.');
+        return;
+      }
+      if (rowTotal(splitRows) !== roundMoney(numAmount)) {
+        setError('The split must add up to the full amount.');
+        return;
+      }
+    }
+    const owed = type === 'expense' ? owedRows.map((r) => ({ id: r.id, person: r.person.trim(), amount: roundMoney(parseFloat(r.amount)) })) : [];
+    if (owed.some((s) => !s.person || !(s.amount > 0))) {
+      setError('Give each person who owes you a name and an amount above 0.');
+      return;
+    }
+    if (rowTotal(owedRows) > numAmount && owed.length > 0) {
+      setError('Others cannot owe you more than the full amount.');
       return;
     }
 
@@ -184,7 +250,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       title: title.trim() || 'Transfer',
       amount: numAmount,
       type,
-      categoryId: isTransfer ? '' : categoryId,
+      // Older versions of the app show only this one
+      categoryId: isTransfer ? '' : splits ? splits[0].categoryId : categoryId,
+      splits,
+      owed: owed.length > 0 ? owed : undefined,
       date,
       accountId,
       transferToAccountId: isTransfer ? transferToAccountId : undefined,
@@ -228,6 +297,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             <div role="alert" className="p-3 text-sm text-expense-text bg-expense-soft border border-expense-line rounded-xl">
               {error}
             </div>
+          )}
+
+          {!transactionToEdit && !draft && (
+            <QuickEntryBox accountId={accountId} autoFocus={startWithQuickEntry} onParsed={fillFrom} />
           )}
 
           {/* Type Toggle: Expense / Income / Transfer */}
@@ -291,7 +364,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     setAmount(e.target.value);
                     setError('');
                   }}
-                  className="w-full min-h-[44px] pl-9 pr-4 py-2 bg-surface border border-line-strong rounded-xl text-fg text-lg font-semibold outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
+                  className={`w-full min-h-[44px] ${settings.currency.symbol.length > 1 ? 'pl-14' : 'pl-9'} pr-4 py-2 bg-surface border border-line-strong rounded-xl text-fg text-lg font-semibold outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle`}
                   required
                 />
               </div>
@@ -332,10 +405,26 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           {/* Category Dropdown */}
           {type !== 'transfer' && (
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
-                Category *
-              </label>
+              <div className="flex items-center justify-between gap-3 mb-1.5">
+                <span className={LABEL_CLASS.replace(' mb-1.5', '')}>{isSplit ? 'Categories *' : 'Category *'}</span>
+                <label className="flex items-center gap-2 min-h-[28px] text-xs font-semibold text-fg cursor-pointer">
+                  <input type="checkbox" checked={isSplit} onChange={(e) => toggleSplit(e.target.checked)} className="w-4 h-4 accent-accent" />
+                  Split across categories
+                </label>
+              </div>
+              {isSplit ? (
+                <SplitFields
+                  rows={splitRows}
+                  total={parseFloat(amount) || 0}
+                  categories={availableCategories}
+                  onChange={(rows) => {
+                    setSplitRows(rows);
+                    setError('');
+                  }}
+                />
+              ) : (
               <select
+                aria-label="Category"
                 value={categoryId}
                 onChange={(e) => setCategoryId(e.target.value)}
                 className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
@@ -346,6 +435,35 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   </option>
                 ))}
               </select>
+              )}
+            </div>
+          )}
+
+          {type === 'expense' && (
+            <div>
+              <label className="flex items-center gap-2 min-h-[28px] text-xs font-semibold text-fg cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={owedRows.length > 0}
+                  onChange={(e) => setOwedRows(e.target.checked ? [{ id: newShareId(), person: '', amount: '' }] : [])}
+                  className="w-4 h-4 accent-accent"
+                />
+                Split with others who will pay me back
+              </label>
+              {owedRows.length > 0 && (
+                <div className="mt-2">
+                  <OwedFields
+                    rows={owedRows}
+                    total={parseFloat(amount) || 0}
+                    paid={paidBack}
+                    newId={newShareId}
+                    onChange={(rows) => {
+                      setOwedRows(rows);
+                      setError('');
+                    }}
+                  />
+                </div>
+              )}
             </div>
           )}
 

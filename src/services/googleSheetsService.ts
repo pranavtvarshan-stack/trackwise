@@ -6,6 +6,7 @@ import { hasExpiredTombstones, mergeDatasets } from './sheets/merge';
 import { syncReceiptFiles } from './sheets/receipts';
 import {
   accountsTab,
+  attachDetails,
   attachReceipts,
   budgetsTab,
   categoriesTab,
@@ -13,6 +14,10 @@ import {
   columnLetter,
   computeSyncFingerprint,
   describeIssues,
+  DetailRow,
+  detailRowsFor,
+  detailsTab,
+  goalsTab,
   parseTab,
   paymentMethodsTab,
   planTab,
@@ -21,6 +26,7 @@ import {
   receiptsTab,
   recurringTab,
   RemoteTab,
+  rulesTab,
   SerializeContext,
   SheetIssue,
   TabSpec,
@@ -40,6 +46,9 @@ const DATA_TABS = [
   categoriesTab,
   paymentMethodsTab,
   receiptsTab,
+  rulesTab,
+  goalsTab,
+  detailsTab,
 ] as const;
 
 /** Read-only views, rebuilt from Transactions whenever it changes. */
@@ -63,7 +72,10 @@ export interface RemoteData {
   accounts: RemoteTab<SyncDataset['accounts'][number]>;
   categories: RemoteTab<SyncDataset['categories'][number]>;
   paymentMethods: RemoteTab<SyncDataset['paymentMethods'][number]>;
+  rules: RemoteTab<SyncDataset['rules'][number]>;
+  goals: RemoteTab<SyncDataset['goals'][number]>;
   receipts: RemoteTab<ReceiptRow>;
+  details: RemoteTab<DetailRow>;
   issues: SheetIssue[];
   /** Core tabs that were missing and had to be created again. */
   restoredTabs: string[];
@@ -168,15 +180,23 @@ export async function pullDataFromSheet(accessToken: string, spreadsheetId: stri
 
   const receipts = read(receiptsTab);
   const transactions = read(transactionsTab);
-  transactions.items = attachReceipts(transactions.items, receipts.items);
+  const details = read(detailsTab);
+  const recurring = read(recurringTab);
+  const accounts = read(accountsTab);
+  transactions.items = attachDetails('transaction', attachReceipts(transactions.items, receipts.items), details.items);
+  recurring.items = attachDetails('recurring', recurring.items, details.items);
+  accounts.items = attachDetails('account', accounts.items, details.items);
   const tabs = {
     transactions,
     budgets: read(budgetsTab),
-    recurring: read(recurringTab),
-    accounts: read(accountsTab),
+    recurring,
+    accounts,
     categories: read(categoriesTab),
     paymentMethods: read(paymentMethodsTab),
+    rules: read(rulesTab),
+    goals: read(goalsTab),
     receipts,
+    details,
   };
   // The other tabs are expected to be missing from a Sheet made by an older version.
   const coreTabs: string[] = [transactionsTab.title, budgetsTab.title];
@@ -250,7 +270,10 @@ export async function pushDataToSheet(
   add(recurringTab, data.recurring, remote.recurring);
   add(categoriesTab, data.categories, remote.categories);
   add(paymentMethodsTab, data.paymentMethods, remote.paymentMethods);
+  add(rulesTab, data.rules, remote.rules);
+  add(goalsTab, data.goals, remote.goals);
   add(receiptsTab, receipts, remote.receipts);
+  add(detailsTab, detailRowsFor(data), remote.details);
   // Rows written by an older version hold only a balance summary, which the new rows replace.
   if (remote.accounts.headerNeedsWrite && !purge) clears.push("'Accounts'!A2:D");
   const accountsChanged = add(accountsTab, data.accounts, remote.accounts, ledgerChanged);
@@ -299,8 +322,9 @@ export async function syncWithSheet(
   const purge =
     remote.issues.length === 0 &&
     hasExpiredTombstones(
-      local.transactions, local.budgets, local.recurring,
-      remote.transactions.items, remote.budgets.items, remote.recurring.items
+      local.transactions, local.budgets, local.recurring, local.rules, local.goals,
+      remote.transactions.items, remote.budgets.items, remote.recurring.items, remote.rules.items,
+      remote.goals.items
     );
   const merged = mergeDatasets(
     local,
@@ -311,6 +335,8 @@ export async function syncWithSheet(
       accounts: remote.accounts.items,
       categories: remote.categories.items,
       paymentMethods: remote.paymentMethods.items,
+      rules: remote.rules.items,
+      goals: remote.goals.items,
     },
     // Without a purge, old deletions must still reach the Sheet or the deleted rows would return.
     { keepTombstones: !purge }

@@ -48,6 +48,8 @@ export function makeDataset(overrides: Partial<SyncDataset> = {}): SyncDataset {
     accounts: [],
     categories: DEFAULT_CATEGORIES,
     paymentMethods: DEFAULT_PAYMENT_METHODS,
+    rules: [],
+    goals: [],
     ...overrides,
   });
 }

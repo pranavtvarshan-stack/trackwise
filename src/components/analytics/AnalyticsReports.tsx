@@ -2,15 +2,21 @@ import React, { useMemo } from 'react';
 import { 
   CreditCard, 
   Calendar,
-  FileDown
+  FileDown,
+  Store,
+  Tags
 } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
 import { formatCurrency, formatPercentage, paymentMethodLabel } from '../../utils/formatters';
+import { categoryShares, ownAmount } from '../../utils/shares';
+import { spendByPayee, spendByTag } from '../../utils/insights';
+import { PendingSettlements } from '../common/PendingSettlements';
 import { AccountFilter } from '../common/AccountFilter';
 import { CategoryIcon } from '../common/CategoryIcon';
 import { animateCharts, AXIS_PROPS, CHART_COLORS, formatAxisAmount, GRID_PROPS, TOOLTIP_PROPS } from '../common/chartTheme';
 import { EmptyState } from '../common/EmptyState';
 import { AccountSummary } from './AccountSummary';
+import { SpendRanking } from './SpendRanking';
 import { 
   ResponsiveContainer, 
   BarChart, 
@@ -42,11 +48,13 @@ export const AnalyticsReports: React.FC = () => {
     filteredTransactions
       .filter((t) => t.type === 'expense')
       .forEach((t) => {
-        if (!map[t.categoryId]) {
-          map[t.categoryId] = { count: 0, total: 0 };
-        }
-        map[t.categoryId].count++;
-        map[t.categoryId].total += t.amount;
+        categoryShares(t).forEach(({ categoryId, amount }) => {
+          if (!map[categoryId]) {
+            map[categoryId] = { count: 0, total: 0 };
+          }
+          map[categoryId].count++;
+          map[categoryId].total += amount;
+        });
       });
 
     return Object.entries(map)
@@ -74,7 +82,7 @@ export const AnalyticsReports: React.FC = () => {
       .filter((t) => t.type === 'expense')
       .forEach((t) => {
         const label = paymentMethodLabel(t.paymentMethod, paymentMethods);
-        map[label] = (map[label] || 0) + t.amount;
+        map[label] = (map[label] || 0) + ownAmount(t);
       });
 
     return Object.entries(map)
@@ -82,6 +90,9 @@ export const AnalyticsReports: React.FC = () => {
       .sort((a, b) => b.value - a.value)
       .map((item, i) => ({ ...item, color: METHOD_COLORS[i % METHOD_COLORS.length] }));
   }, [filteredTransactions, paymentMethods]);
+
+  const payees = useMemo(() => spendByPayee(filteredTransactions), [filteredTransactions]);
+  const tags = useMemo(() => spendByTag(filteredTransactions), [filteredTransactions]);
 
   // Day of week spending analysis
   const dayOfWeekData = useMemo(() => {
@@ -93,7 +104,7 @@ export const AnalyticsReports: React.FC = () => {
       .forEach((t) => {
         try {
           const dayIdx = getDay(parseISO(t.date));
-          daysTotal[dayIdx] += t.amount;
+          daysTotal[dayIdx] += ownAmount(t);
           daysCount[dayIdx]++;
         } catch {
           // ignore
@@ -129,6 +140,8 @@ export const AnalyticsReports: React.FC = () => {
           </button>
         </div>
       </div>
+
+      <PendingSettlements />
 
       <AccountSummary />
 
@@ -204,13 +217,30 @@ export const AnalyticsReports: React.FC = () => {
               <BarChart data={dayOfWeekData} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
                 <CartesianGrid {...GRID_PROPS} />
                 <XAxis dataKey="day" {...AXIS_PROPS} />
-                <YAxis {...AXIS_PROPS} width={48} tickFormatter={formatAxisAmount} />
+                <YAxis {...AXIS_PROPS} width={48} tickFormatter={(value: number) => formatAxisAmount(value, settings.currency.code)} />
                 <Tooltip {...TOOLTIP_PROPS} formatter={(val: number) => formatCurrency(val, settings.currency, settings.showDecimals)} />
                 <Bar dataKey="amount" name="Total Spent" fill={CHART_COLORS.accent} isAnimationActive={animateCharts()} radius={[4, 4, 0, 0]} maxBarSize={36} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+        <SpendRanking
+          title="Top Merchants & Payees"
+          description="Where most of your money goes"
+          icon={Store}
+          groups={payees}
+          emptyTitle="No expenses in this period"
+        />
+        <SpendRanking
+          title="Tag Breakdown"
+          description="An expense with several tags counts under each"
+          icon={Tags}
+          groups={tags}
+          emptyTitle="No tagged expenses in this period"
+        />
       </div>
 
       {/* Comprehensive Category Breakdown Table */}

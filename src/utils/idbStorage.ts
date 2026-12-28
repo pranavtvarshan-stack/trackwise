@@ -3,8 +3,10 @@ import {
   Account,
   Budget,
   Category,
+  CategoryRule,
   PaymentMethodItem,
   RecurringTransaction,
+  SavingsGoal,
   SyncDataset,
   SyncMeta,
   Transaction,
@@ -18,10 +20,11 @@ import {
 } from '../constants/defaults';
 import { mergeDatasets, mergeEntityCollections, parseRev } from '../services/sheets/merge';
 import { LEGACY_TIMESTAMP, migrateToAccounts } from './accounts';
+import { cleanExtras } from './extras';
 import { normalizePaymentMethod } from './formatters';
 
 const DB_NAME = 'trackwise_pro_db';
-const DB_VERSION = 2; // v2 adds the accounts store
+const DB_VERSION = 4; // v2 adds the accounts store, v3 rules, v4 goals
 export const GUEST_NAMESPACE = 'guest';
 /** Set when an offline user chooses to sign in, so their offline data moves into the account. */
 export const ADOPT_GUEST_KEY = 'trackwise_adopt_guest';
@@ -47,6 +50,8 @@ interface TrackWiseDBSchema extends DBSchema {
   categories: NamespacedStore<Category>;
   paymentMethods: NamespacedStore<PaymentMethodItem>;
   accounts: NamespacedStore<Account>;
+  rules: NamespacedStore<CategoryRule>;
+  goals: NamespacedStore<SavingsGoal>;
 }
 
 export type CollectionName = keyof SyncDataset;
@@ -57,6 +62,8 @@ export const COLLECTIONS: CollectionName[] = [
   'categories',
   'paymentMethods',
   'accounts',
+  'rules',
+  'goals',
 ];
 
 let dbPromise: Promise<IDBPDatabase<TrackWiseDBSchema>> | null = null;
@@ -210,21 +217,24 @@ export function normalizeDataset(data: SyncDataset): SyncDataset {
   const migrated = migrateToAccounts(data);
   return {
     transactions: migrated.transactions.map((t) => ({
-      ...normalizeMeta(t, t.createdAt),
+      ...normalizeMeta(cleanExtras(t), t.createdAt),
       paymentMethod: normalizePaymentMethod(t.paymentMethod),
     })),
     budgets: migrated.budgets.map((b) => normalizeMeta(b)),
     recurring: migrated.recurring.map((r) => ({
-      ...normalizeMeta(r),
+      ...normalizeMeta(cleanExtras(r)),
       paymentMethod: normalizePaymentMethod(r.paymentMethod),
     })),
-    accounts: migrated.accounts.map((a) => normalizeMeta(a)),
+    accounts: migrated.accounts.map((a) => normalizeMeta(cleanExtras(a))),
     categories: stampCatalogue(data.categories.length ? data.categories : DEFAULT_CATEGORIES, DEFAULT_CATEGORIES, now),
     paymentMethods: stampCatalogue(
       data.paymentMethods.length ? data.paymentMethods : DEFAULT_PAYMENT_METHODS,
       DEFAULT_PAYMENT_METHODS,
       now
     ),
+    // Missing from backups and data made before these existed
+    rules: (data.rules ?? []).map((r) => normalizeMeta(r)),
+    goals: (data.goals ?? []).map((g) => normalizeMeta(g)),
   };
 }
 
@@ -275,7 +285,7 @@ export async function loadRawDatasets(currentNamespace: string): Promise<Map<str
   const add = (namespace: string, name: CollectionName, item: unknown) => {
     if (!item || typeof item !== 'object') return;
     if (!result.has(namespace)) {
-      result.set(namespace, { transactions: [], budgets: [], recurring: [], accounts: [], categories: [], paymentMethods: [] });
+      result.set(namespace, emptyDataset());
     }
     const items = result.get(namespace)![name] as unknown as { id?: string }[];
     const { id } = item as { id?: string };
@@ -324,25 +334,29 @@ function withoutUntouchedSamples(data: SyncDataset): SyncDataset {
 }
 
 async function loadAll(namespace: string): Promise<SyncDataset> {
-  const [transactions, budgets, recurring, categories, paymentMethods, accounts] = await Promise.all([
+  const [transactions, budgets, recurring, categories, paymentMethods, accounts, rules, goals] = await Promise.all([
     loadCollection('transactions', namespace),
     loadCollection('budgets', namespace),
     loadCollection('recurring', namespace),
     loadCollection('categories', namespace),
     loadCollection('paymentMethods', namespace),
     loadCollection('accounts', namespace),
+    loadCollection('rules', namespace),
+    loadCollection('goals', namespace),
   ]);
-  return { transactions, budgets, recurring, categories, paymentMethods, accounts };
+  return { transactions, budgets, recurring, categories, paymentMethods, accounts, rules, goals };
 }
 
-const EMPTY_DATASET: SyncDataset = {
+const emptyDataset = (): SyncDataset => ({
   transactions: [],
   budgets: [],
   recurring: [],
   accounts: [],
   categories: [],
   paymentMethods: [],
-};
+  rules: [],
+  goals: [],
+});
 
 /**
  * Loads everything for one user, running any outstanding migration first. Safe to call
@@ -370,7 +384,7 @@ export async function loadUserDataset(namespace: string): Promise<SyncDataset> {
     if (COLLECTIONS.some((name) => guest[name].length > 0)) {
       data = mergeDatasets(data, withoutUntouchedSamples(normalizeDataset(guest)));
       await saveDataset(data, namespace);
-      await saveDataset(EMPTY_DATASET, GUEST_NAMESPACE);
+      await saveDataset(emptyDataset(), GUEST_NAMESPACE);
     }
     localStorage.removeItem(ADOPT_GUEST_KEY);
   }

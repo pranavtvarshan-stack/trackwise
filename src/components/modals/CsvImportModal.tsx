@@ -12,11 +12,14 @@ import {
   isMappingComplete,
   parseCsv,
   RowOverride,
+  toConversions,
   toTransactions,
 } from '../../utils/csvImport';
+import { categoryFor, suggestPattern } from '../../utils/categoryRules';
 import { DateOrder, detectDateOrder } from '../../utils/dates';
 import { AccountSelect } from '../common/AccountSelect';
 import { FIELD_CLASS, LABEL_CLASS } from '../common/formStyles';
+import { RuleForm } from '../common/RuleForm';
 import { PaymentMethodSelect } from '../common/PaymentMethodSelect';
 import { defaultPaymentMethodFor } from '../../utils/accounts';
 import { CsvPreviewTable } from './CsvPreviewTable';
@@ -50,7 +53,7 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({ isOpen, onClose 
   isOpen ? <CsvImport onClose={onClose} /> : null;
 
 const CsvImport: React.FC<{ onClose: () => void }> = ({ onClose }) => {
-  const { accounts, categories, transactions, addTransactions } = useExpense();
+  const { accounts, categories, rules, transactions, importTransactions, addRule } = useExpense();
   const expenseCategories = categories.filter((c) => c.type !== 'income');
   const incomeCategories = categories.filter((c) => c.type !== 'expense');
 
@@ -65,6 +68,8 @@ const CsvImport: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const [incomeCategoryId, setIncomeCategoryId] = useState(
     (incomeCategories.find((c) => c.id === 'cat_other_income') ?? incomeCategories[0])?.id ?? ''
   );
+  // A rule being made from a row
+  const [ruleDraft, setRuleDraft] = useState<{ key: number; pattern: string; categoryId: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [importedCount, setImportedCount] = useState<number | null>(null);
 
@@ -84,9 +89,17 @@ const CsvImport: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const rows = useMemo<CsvRow[]>(
     () =>
       accountId && mapping && isMappingComplete(mapping)
-        ? buildImportRows(dataRows, { mapping, dateOrder, accountId, existing: transactions, overrides })
+        ? buildImportRows(dataRows, {
+            mapping,
+            dateOrder,
+            accountId,
+            existing: transactions,
+            overrides,
+            accounts,
+            categorize: (description, type) => categoryFor(description, type, rules, categories),
+          })
         : [],
-    [accountId, mapping, dataRows, dateOrder, transactions, overrides]
+    [accountId, mapping, dataRows, dateOrder, transactions, overrides, accounts, rules, categories]
   );
   const selectedCount = rows.filter((r) => r.selected).length;
   const unresolvedCount = rows.filter((r) => r.unresolved).length;
@@ -137,18 +150,24 @@ const CsvImport: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const needsType = rows.filter((r) => r.status === 'needs_type' && r.unresolved);
   const setAllUnknownTypes = (type: EntryType) => overrideRows(needsType, () => ({ type }));
 
+  // Suggestions that need no further choice
+  const easyTransfers = rows.filter((r) => r.transferHint?.otherAccountId && r.transferWith === null && r.status === 'ready');
+
   const canImport = selectedCount > 0 && unresolvedCount === 0;
   const handleImport = () => {
     if (!canImport || !file) return;
-    const items = toTransactions(rows, {
+    const defaults = {
       accountId,
       paymentMethod,
       expenseCategoryId,
       incomeCategoryId,
       fileName: file.name,
-    });
-    addTransactions(items);
-    setImportedCount(items.length);
+      accounts,
+    };
+    const items = toTransactions(rows, defaults);
+    const conversions = toConversions(rows, defaults);
+    importTransactions(items, conversions);
+    setImportedCount(items.length + conversions.length);
   };
 
   const duplicateCount = rows.filter((r) => r.status === 'duplicate' && !r.selected).length;
@@ -302,13 +321,13 @@ const CsvImport: React.FC<{ onClose: () => void }> = ({ onClose }) => {
 
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <div>
-                          <label htmlFor="csv-expense-cat" className={LABEL_CLASS}>Category for expenses</label>
+                          <label htmlFor="csv-expense-cat" className={LABEL_CLASS}>Other expenses</label>
                           <select id="csv-expense-cat" value={expenseCategoryId} onChange={(e) => setExpenseCategoryId(e.target.value)} className={FIELD_CLASS}>
                             {expenseCategories.map((c) => <option key={c.id} value={c.id} style={optionDot(c.color)}>{c.name}</option>)}
                           </select>
                         </div>
                         <div>
-                          <label htmlFor="csv-income-cat" className={LABEL_CLASS}>Category for income</label>
+                          <label htmlFor="csv-income-cat" className={LABEL_CLASS}>Other income</label>
                           <select id="csv-income-cat" value={incomeCategoryId} onChange={(e) => setIncomeCategoryId(e.target.value)} className={FIELD_CLASS}>
                             {incomeCategories.map((c) => <option key={c.id} value={c.id} style={optionDot(c.color)}>{c.name}</option>)}
                           </select>
@@ -343,6 +362,15 @@ const CsvImport: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                             Skip all {unresolvedCount} problem row{unresolvedCount === 1 ? '' : 's'}
                           </button>
                         )}
+                        {easyTransfers.length > 0 && (
+                          <button
+                            type="button"
+                            className={LINK_BUTTON}
+                            onClick={() => overrideRows(easyTransfers, (r) => ({ transferWith: r.transferHint!.otherAccountId }))}
+                          >
+                            Mark {easyTransfers.length} likely transfer{easyTransfers.length === 1 ? '' : 's'}
+                          </button>
+                        )}
                         <button
                           type="button"
                           className={LINK_BUTTON}
@@ -355,7 +383,33 @@ const CsvImport: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                         </button>
                       </div>
 
-                      <CsvPreviewTable rows={rows} onChange={(index, change) => override({ [index]: change })} />
+                      {ruleDraft && (
+                        <div className="p-4 bg-muted rounded-xl border border-line animate-fade-in">
+                          <p className="mb-3 text-sm font-semibold text-fg">New category rule</p>
+                          <RuleForm
+                            key={ruleDraft.key}
+                            idPrefix="csv-rule"
+                            initialPattern={ruleDraft.pattern}
+                            initialCategoryId={ruleDraft.categoryId}
+                            submitLabel="Save rule"
+                            onSubmit={(pattern, categoryId) => {
+                              addRule({ pattern, categoryId });
+                              setRuleDraft(null);
+                            }}
+                            onCancel={() => setRuleDraft(null)}
+                          />
+                        </div>
+                      )}
+
+                      <CsvPreviewTable
+                        rows={rows}
+                        accountId={accountId}
+                        defaultCategoryIds={{ expense: expenseCategoryId, income: incomeCategoryId }}
+                        onChange={(index, change) => override({ [index]: change })}
+                        onAddRule={(row, categoryId) =>
+                          setRuleDraft({ key: row.index, pattern: suggestPattern(row.title), categoryId })
+                        }
+                      />
                     </>
                   )}
                 </>

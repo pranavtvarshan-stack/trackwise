@@ -3,14 +3,17 @@ import {
   AccountType,
   Budget,
   Category,
+  CategoryRule,
   PaymentMethodItem,
   RecurringTransaction,
+  SavingsGoal,
   SyncDataset,
   Transaction,
 } from '../../types';
 import { accountIdForLegacyPaymentMethod, LEGACY_TIMESTAMP } from '../../utils/accounts';
+import { ExtrasKind, extraRevOf, extrasJson, readExtras, withExtras } from '../../utils/extras';
 import { isIsoDate, parseFlexibleDate } from '../../utils/dates';
-import { normalizePaymentMethod } from '../../utils/formatters';
+import { normalizePaymentMethod, stripCurrency } from '../../utils/formatters';
 import { parseRev, receiptRevOf } from './merge';
 
 export type Cell = string | number | boolean;
@@ -83,7 +86,7 @@ export const textCell = (value: string | undefined): string =>
 /** Reads a number even if the cell was reformatted as currency. NaN when it is not a number. */
 export function parseSheetNumber(cell: Cell | undefined): number {
   if (typeof cell === 'number') return cell;
-  const cleaned = str(cell).replace(/₹|rs\.?|inr/gi, '').replace(/[,\s]/g, '');
+  const cleaned = stripCurrency(str(cell)).replace(/[,\s]/g, '');
   return /^[+-]?(\d+\.?\d*|\.\d+)$/.test(cleaned) ? parseFloat(cleaned) : NaN;
 }
 
@@ -222,7 +225,7 @@ export const recurringTab: TabSpec<RecurringTransaction> = {
     const nextDueDate = parseSheetDate(row[7]);
     if (!isDeleted) {
       if (!Number.isFinite(amount) || amount < 0) return invalid('the amount is not a number');
-      if (type !== 'income' && type !== 'expense') return invalid('the type is not recognised');
+      if (type !== 'income' && type !== 'expense' && type !== 'transfer') return invalid('the type is not recognised');
       if (!frequency) return invalid('the frequency is not recognised');
       if (!nextDueDate) return invalid('the next due date is not recognised');
     }
@@ -236,7 +239,7 @@ export const recurringTab: TabSpec<RecurringTransaction> = {
         id,
         title: str(row[1]) || 'Recurring Bill',
         amount: Number.isFinite(amount) ? amount : 0,
-        type: type === 'income' ? 'income' : 'expense',
+        type: type === 'income' || type === 'transfer' ? type : 'expense',
         categoryId: str(row[4]),
         paymentMethod,
         accountId: (extended && str(row[14])) || accountIdForLegacyPaymentMethod(paymentMethod),
@@ -386,6 +389,168 @@ export const paymentMethodsTab: TabSpec<PaymentMethodItem> = {
   canonical: (p) => JSON.stringify([
     p.id, p.label.trim(), p.icon, Boolean(p.isDefault), p.updatedAt || '', Boolean(p.isDeleted), parseRev(p.rev),
   ]),
+};
+
+export const rulesTab: TabSpec<CategoryRule> = {
+  title: 'Rules',
+  headers: ['ID', 'Pattern', 'Category ID', 'Created At', 'Updated At', 'Is Deleted', 'Rev'],
+  coreColumns: 7,
+  parse: (row) => {
+    if (row.every(isBlank)) return SKIP;
+    const id = str(row[0]);
+    if (!id) return invalid('it has no ID');
+    const isDeleted = bool(row[5]);
+    if (!isDeleted && isBlank(row[1])) return invalid('the pattern is missing');
+    if (!isDeleted && isBlank(row[2])) return invalid('the category is missing');
+    const updatedAt = str(row[4]) || LEGACY_TIMESTAMP;
+    return {
+      kind: 'ok',
+      item: {
+        id,
+        pattern: str(row[1]),
+        categoryId: str(row[2]),
+        createdAt: str(row[3]) || updatedAt,
+        updatedAt,
+        isDeleted,
+        rev: parseRev(row[6]),
+        syncStatus: 'synced',
+      },
+    };
+  },
+  serialize: (r, ctx) => [
+    r.id, textCell(r.pattern), r.categoryId, r.createdAt, r.updatedAt || ctx.nowIso, flag(r.isDeleted), parseRev(r.rev),
+  ],
+  canonical: (r) => JSON.stringify([
+    r.id, r.pattern.trim(), r.categoryId, r.updatedAt || '', Boolean(r.isDeleted), parseRev(r.rev),
+  ]),
+};
+
+export const goalsTab: TabSpec<SavingsGoal> = {
+  title: 'Goals',
+  headers: [
+    'ID', 'Name', 'Target Amount', 'Current Amount', 'Target Date', 'Linked Account ID', 'Created At', 'Updated At',
+    'Is Deleted', 'Rev',
+  ],
+  coreColumns: 10,
+  parse: (row) => {
+    if (row.every(isBlank)) return SKIP;
+    const id = str(row[0]);
+    if (!id) return invalid('it has no ID');
+    const isDeleted = bool(row[8]);
+    const target = parseSheetNumber(row[2]);
+    const current = isBlank(row[3]) ? 0 : parseSheetNumber(row[3]);
+    const targetDate = parseSheetDate(row[4]);
+    if (!isDeleted) {
+      if (isBlank(row[1])) return invalid('the goal name is missing');
+      if (!(target > 0)) return invalid('the target amount is not a positive number');
+      if (!Number.isFinite(current)) return invalid('the current amount is not a number');
+      if (!isBlank(row[4]) && !targetDate) return invalid('the target date is not recognised');
+    }
+    const updatedAt = str(row[7]) || LEGACY_TIMESTAMP;
+    return {
+      kind: 'ok',
+      item: {
+        id,
+        name: str(row[1]) || 'Goal',
+        targetAmount: Number.isFinite(target) ? target : 0,
+        currentAmount: Number.isFinite(current) ? current : 0,
+        targetDate: targetDate ?? undefined,
+        linkedAccountId: optional(row[5]),
+        createdAt: str(row[6]) || updatedAt,
+        updatedAt,
+        isDeleted,
+        rev: parseRev(row[9]),
+        syncStatus: 'synced',
+      },
+    };
+  },
+  serialize: (g) => [
+    g.id, textCell(g.name), g.targetAmount, g.currentAmount, g.targetDate || '', g.linkedAccountId || '', g.createdAt,
+    g.updatedAt, flag(g.isDeleted), parseRev(g.rev),
+  ],
+  canonical: (g) => JSON.stringify([
+    g.id, g.name.trim(), g.targetAmount, g.currentAmount, g.targetDate || '', g.linkedAccountId || '', g.updatedAt,
+    Boolean(g.isDeleted), parseRev(g.rev),
+  ]),
+};
+
+/** The optional fields of one record. See utils/extras.ts for why they are not extra columns. */
+export interface DetailRow {
+  id: string; // kind:recordId
+  kind: string;
+  recordId: string;
+  data: string; // JSON
+  updatedAt: string;
+  isDeleted: boolean;
+  rev: number;
+}
+
+export function detailRowsFor(data: Pick<SyncDataset, 'transactions' | 'recurring' | 'accounts'>): DetailRow[] {
+  const rows = (kind: ExtrasKind, records: (Transaction | RecurringTransaction | Account)[]): DetailRow[] =>
+    records
+      .filter((r) => extraRevOf(r) > 0)
+      .map((r) => {
+        const json = extrasJson(r);
+        return {
+          id: `${kind}:${r.id}`,
+          kind,
+          recordId: r.id,
+          data: json,
+          updatedAt: r.updatedAt || LEGACY_TIMESTAMP,
+          isDeleted: Boolean(r.isDeleted) || json === '{}',
+          rev: extraRevOf(r),
+        };
+      });
+  return [
+    ...rows('transaction', data.transactions),
+    ...rows('recurring', data.recurring),
+    ...rows('account', data.accounts),
+  ];
+}
+
+/** Copies what the Details tab says onto the matching records. */
+export function attachDetails<R extends Transaction | RecurringTransaction | Account>(
+  kind: ExtrasKind,
+  records: R[],
+  details: DetailRow[]
+): R[] {
+  const byId = new Map(details.filter((d) => d.kind === kind).map((d) => [d.recordId, d]));
+  return records.map((r) => {
+    const row = byId.get(r.id);
+    return row ? withExtras(r, readExtras(kind, JSON.parse(row.data)), row.rev) : r;
+  });
+}
+
+export const detailsTab: TabSpec<DetailRow> = {
+  title: 'Details',
+  headers: ['ID', 'Kind', 'Record ID', 'Data', 'Updated At', 'Is Deleted', 'Rev'],
+  coreColumns: 7,
+  parse: (row) => {
+    if (row.every(isBlank)) return SKIP;
+    const id = str(row[0]);
+    if (!id) return invalid('it has no ID');
+    const data = str(row[3]) || '{}';
+    try {
+      const parsed: unknown = JSON.parse(data);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return invalid('the data is damaged');
+    } catch {
+      return invalid('the data is damaged');
+    }
+    return {
+      kind: 'ok',
+      item: {
+        id,
+        kind: str(row[1]),
+        recordId: str(row[2]),
+        data,
+        updatedAt: str(row[4]) || LEGACY_TIMESTAMP,
+        isDeleted: bool(row[5]),
+        rev: parseRev(row[6]),
+      },
+    };
+  },
+  serialize: (d) => [d.id, d.kind, textCell(d.recordId), textCell(d.data), d.updatedAt, flag(d.isDeleted), d.rev],
+  canonical: (d) => JSON.stringify([d.id, d.data, d.isDeleted, d.rev]),
 };
 
 /** Where a receipt image lives. 'local-only' means no copy could be stored outside the device that added it. */
@@ -603,6 +768,9 @@ export function computeSyncFingerprint(data: SyncDataset): string {
     part(accountsTab, data.accounts),
     part(categoriesTab, data.categories),
     part(paymentMethodsTab, data.paymentMethods),
+    part(rulesTab, data.rules),
+    part(goalsTab, data.goals),
     part(receiptsTab, receipts),
+    part(detailsTab, detailRowsFor(data)),
   ].join('##');
 }

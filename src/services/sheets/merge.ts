@@ -1,4 +1,5 @@
 import { SyncDataset, SyncMeta, Transaction } from '../../types';
+import { mergeExtras } from '../../utils/extras';
 
 const TOMBSTONE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
@@ -31,7 +32,8 @@ export function hasExpiredTombstones(...collections: SyncableRecord[][]): boolea
  * 1. An ID on one side only is kept.
  * 2. On both sides, the higher `rev` wins (immune to clock drift), then the later `updatedAt`.
  *    An exact tie keeps the local copy, so a hand-edited Sheet cell never overwrites it.
- * 3. Deletions older than 30 days are dropped, unless `keepTombstones` is set.
+ * 3. The optional fields in utils/extras.ts are versioned apart from the rest of the record.
+ * 4. Deletions older than 30 days are dropped, unless `keepTombstones` is set.
  */
 export function mergeEntityCollections<T extends SyncableRecord>(
   localItems: T[],
@@ -40,6 +42,7 @@ export function mergeEntityCollections<T extends SyncableRecord>(
   keepTombstones = false
 ): T[] {
   const winners = new Map<string, T>();
+  const rivals = new Map<string, [T, T]>();
   for (const item of localItems) if (item?.id) winners.set(item.id, item);
   for (const remote of remoteItems) {
     if (!remote?.id) continue;
@@ -48,6 +51,7 @@ export function mergeEntityCollections<T extends SyncableRecord>(
       winners.set(remote.id, remote);
       continue;
     }
+    rivals.set(remote.id, [local, remote]);
     const revDiff = parseRev(remote.rev) - parseRev(local.rev);
     const timeDiff = parseTimestampMs(remote.updatedAt) - parseTimestampMs(local.updatedAt);
     if (revDiff > 0 || (revDiff === 0 && timeDiff > 0)) winners.set(remote.id, remote);
@@ -57,7 +61,7 @@ export function mergeEntityCollections<T extends SyncableRecord>(
   for (const winner of winners.values()) {
     if (!keepTombstones && isExpiredTombstone(winner, nowMs)) continue;
     merged.push({
-      ...winner,
+      ...mergeExtras(winner, ...(rivals.get(winner.id) ?? [])),
       rev: parseRev(winner.rev),
       isDeleted: Boolean(winner.isDeleted),
       syncStatus: 'synced',
@@ -117,5 +121,7 @@ export function mergeDatasets(
     accounts: mergeEntityCollections(local.accounts, remote.accounts, nowMs, true),
     categories: mergeEntityCollections(local.categories, remote.categories, nowMs, true),
     paymentMethods: mergeEntityCollections(local.paymentMethods, remote.paymentMethods, nowMs, true),
+    rules: mergeEntityCollections(local.rules, remote.rules, nowMs, keepTombstones),
+    goals: mergeEntityCollections(local.goals, remote.goals, nowMs, keepTombstones),
   };
 }

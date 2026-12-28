@@ -1,5 +1,6 @@
 import { SyncDataset, SyncMeta, UserSettings } from '../types';
 import { isIsoDate } from './dates';
+import { extraRevOf } from './extras';
 import { GUEST_NAMESPACE, loadRawDatasets, normalizeDataset } from './idbStorage';
 import { getStoredSettings } from './storage';
 import { mergeEntityCollections, parseRev } from '../services/sheets/merge';
@@ -17,6 +18,8 @@ export function createBackup(data: SyncDataset, settings: UserSettings): string 
       accounts: active(data.accounts),
       categories: active(data.categories),
       paymentMethods: active(data.paymentMethods),
+      rules: active(data.rules),
+      goals: active(data.goals),
       settings,
     },
     null,
@@ -84,14 +87,19 @@ export function restoreBackup(
     const existing = current[name] as unknown as T[];
     if (!Array.isArray(file[name])) return existing;
     const revs = new Map(existing.map((r) => [r.id, parseRev(r.rev)]));
+    const extraRevs = new Map(existing.map((r) => [r.id, extraRevOf(r)]));
     return (file[name] as T[])
       .filter((r) => r && typeof r === 'object' && typeof r.id === 'string' && r.id !== '' && isValid(r))
-      .map((r) => ({
-        ...r,
-        rev: Math.max(revs.get(r.id) ?? 0, parseRev(r.rev)) + 1,
-        updatedAt: now,
-        isDeleted: Boolean(r.isDeleted),
-      }));
+      .map((r) => {
+        const extraRev = Math.max(extraRevs.get(r.id) ?? 0, extraRevOf(r));
+        return {
+          ...r,
+          rev: Math.max(revs.get(r.id) ?? 0, parseRev(r.rev)) + 1,
+          ...(extraRev > 0 && { extraRev: extraRev + 1 }),
+          updatedAt: now,
+          isDeleted: Boolean(r.isDeleted),
+        };
+      });
   };
   const isAmount = (n: unknown) => typeof n === 'number' && Number.isFinite(n);
 
@@ -102,6 +110,8 @@ export function restoreBackup(
     accounts: read('accounts', (a: SyncDataset['accounts'][number]) => typeof a.name === 'string' && isAmount(a.openingBalance)),
     categories: read('categories', (c: SyncDataset['categories'][number]) => typeof c.name === 'string'),
     paymentMethods: read('paymentMethods', (p: SyncDataset['paymentMethods'][number]) => typeof p.label === 'string'),
+    rules: read('rules', (r: SyncDataset['rules'][number]) => typeof r.pattern === 'string' && typeof r.categoryId === 'string'),
+    goals: read('goals', (g: SyncDataset['goals'][number]) => typeof g.name === 'string' && isAmount(g.targetAmount) && g.targetAmount > 0 && isAmount(g.currentAmount)),
   };
   // Keep accounts created after the backup was made: other devices may still use them.
   restored.accounts = mergeEntityCollections(current.accounts, restored.accounts, Date.now(), true);

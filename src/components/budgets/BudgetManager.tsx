@@ -3,21 +3,23 @@ import {
   PiggyBank, 
   Plus, 
   AlertCircle, 
-  CheckCircle2, 
+  ChevronLeft,
+  ChevronRight,
   Edit3, 
   Trash2
 } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
 import { Budget } from '../../types';
-import { formatCurrency, formatPercentage } from '../../utils/formatters';
+import { formatCurrency } from '../../utils/formatters';
+import { daysLeftInMonth, monthBudget, monthSpending, safeToSpend } from '../../utils/budgets';
 import { CategoryIcon } from '../common/CategoryIcon';
 import { EmptyState } from '../common/EmptyState';
 import { ProgressBar } from '../common/ProgressBar';
-import { format } from 'date-fns';
+import { addMonths, format, parseISO } from 'date-fns';
 import { BudgetModal } from '../modals/BudgetModal';
 
 export const BudgetManager: React.FC = () => {
-  const { budgets, categories, transactions, settings, deleteBudget } = useExpense();
+  const { budgets, overallBudget, categories, transactions, settings, deleteBudget } = useExpense();
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [budgetToEdit, setBudgetToEdit] = useState<Budget | null>(null);
@@ -26,27 +28,27 @@ export const BudgetManager: React.FC = () => {
     return new Map(categories.map((c) => [c.id, c]));
   }, [categories]);
 
-  // Current month spending per category
-  const currentMonthKey = format(new Date(), 'yyyy-MM');
-  const currentMonthSpends = useMemo(() => {
-    const map: Record<string, number> = {};
-    transactions
-      .filter((t) => t.type === 'expense' && t.date.startsWith(currentMonthKey))
-      .forEach((t) => {
-        map[t.categoryId] = (map[t.categoryId] || 0) + t.amount;
-      });
-    return map;
-  }, [transactions, currentMonthKey]);
+  // Spending in the month being viewed. The limits are the ones in use now.
+  const today = format(new Date(), 'yyyy-MM-dd');
+  const currentMonthKey = today.slice(0, 7);
+  const [viewedMonth, setViewedMonth] = useState<string | null>(null); // null follows the current month
+  const monthKey = viewedMonth ?? currentMonthKey;
+  const isCurrentMonth = monthKey === currentMonthKey;
+  const monthName = format(parseISO(`${monthKey}-01`), 'MMMM yyyy');
+  const stepMonth = (step: number) => {
+    const next = format(addMonths(parseISO(`${monthKey}-01`), step), 'yyyy-MM');
+    setViewedMonth(next === currentMonthKey ? null : next);
+  };
 
-  // Calculate totals
+  const spending = useMemo(() => monthSpending(transactions, monthKey), [transactions, monthKey]);
+  const overview = monthBudget(budgets, overallBudget, spending);
   const totalBudgeted = budgets.reduce((sum, b) => sum + b.monthlyLimit, 0);
-  const totalSpentInBudgets = budgets.reduce((sum, b) => sum + (currentMonthSpends[b.categoryId] || 0), 0);
-  const totalRemaining = Math.max(0, totalBudgeted - totalSpentInBudgets);
+  const money = (n: number, decimals = settings.showDecimals) => formatCurrency(n, settings.currency, decimals);
 
   const budgetStats = useMemo(() => {
     return budgets.map((b) => {
       const category = categoryMap.get(b.categoryId);
-      const spent = currentMonthSpends[b.categoryId] || 0;
+      const spent = spending.byCategory.get(b.categoryId) ?? 0;
       const limit = b.monthlyLimit;
       const percentage = Math.round((spent / limit) * 100);
       const remaining = limit - spent;
@@ -63,9 +65,11 @@ export const BudgetManager: React.FC = () => {
         isWarning,
       };
     });
-  }, [budgets, currentMonthSpends, categoryMap]);
+  }, [budgets, spending, categoryMap]);
 
-  const overCount = budgetStats.filter((b) => b.isOver).length;
+  const capUsed = overallBudget ? Math.round((spending.total / overallBudget.monthlyLimit) * 100) : 0;
+  const overCount = budgetStats.filter((b) => b.isOver).length + (capUsed >= 100 ? 1 : 0);
+  const [isCapOpen, setIsCapOpen] = useState(false);
 
   const handleEdit = (budget: Budget) => {
     setBudgetToEdit(budget);
@@ -100,54 +104,100 @@ export const BudgetManager: React.FC = () => {
         </button>
       </div>
 
-      {/* Summary KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-tile-sky p-5 rounded-3xl">
-          <span className="block text-sm font-semibold text-fg mb-3">
-            Total Monthly Budget
-          </span>
-          <div className="text-2xl font-bold tracking-tight text-fg">
-            {formatCurrency(totalBudgeted, settings.currency, settings.showDecimals)}
+      {/* Month selector */}
+      <div role="group" aria-label="Month" className="flex items-center justify-between sm:justify-start gap-1">
+        <button onClick={() => stepMonth(-1)} aria-label="Previous month" className="icon-btn bg-surface border border-line">
+          <ChevronLeft size={18} aria-hidden="true" />
+        </button>
+        <span aria-live="polite" className="min-w-[9.5rem] text-center text-sm font-semibold text-fg">{monthName}</span>
+        <button
+          onClick={() => stepMonth(1)}
+          disabled={isCurrentMonth}
+          aria-label="Next month"
+          className="icon-btn bg-surface border border-line disabled:opacity-40"
+        >
+          <ChevronRight size={18} aria-hidden="true" />
+        </button>
+        <button
+          onClick={() => setViewedMonth(null)}
+          className={`min-h-[36px] px-3 text-xs font-semibold text-accent-text hover:underline ${isCurrentMonth ? 'invisible' : ''}`}
+        >
+          This month
+        </button>
+      </div>
+
+      {/* Summary */}
+      <div className={`grid grid-cols-2 gap-3 sm:gap-4 ${isCurrentMonth ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`}>
+        {isCurrentMonth && (
+          <div className="bg-tile-mint p-4 sm:p-5 rounded-3xl">
+            <span className="block text-sm font-semibold text-fg mb-2 sm:mb-3">Safe to spend today</span>
+            <div className="text-xl sm:text-2xl font-bold tracking-tight text-fg break-words">
+              {overview ? money(safeToSpend(overview.remaining, today)) : '—'}
+            </div>
+            <div className="mt-2 text-xs text-fg-muted font-medium">
+              {overview
+                ? `For each of the ${daysLeftInMonth(today)} day${daysLeftInMonth(today) === 1 ? '' : 's'} left`
+                : 'Set a budget or a cap first'}
+            </div>
           </div>
+        )}
+        <div className="bg-tile-sky p-4 sm:p-5 rounded-3xl">
+          <span className="block text-sm font-semibold text-fg mb-2 sm:mb-3">Category budgets</span>
+          <div className="text-xl sm:text-2xl font-bold tracking-tight text-fg break-words">{money(totalBudgeted)}</div>
           <div className="mt-2 text-xs text-fg-muted font-medium">
-            Across {budgets.length} assigned categories
+            Across {budgets.length} categor{budgets.length === 1 ? 'y' : 'ies'}
           </div>
         </div>
-
-        <div className="bg-tile-peach p-5 rounded-3xl">
-          <span className="block text-sm font-semibold text-fg mb-3">
-            Total Spent This Month
-          </span>
-          <div className="text-2xl font-bold tracking-tight text-fg">
-            {formatCurrency(totalSpentInBudgets, settings.currency, settings.showDecimals)}
-          </div>
-          <div className="mt-2 text-xs text-fg-muted font-medium">
-            {totalBudgeted > 0 ? formatPercentage((totalSpentInBudgets / totalBudgeted) * 100) : '0%'} of overall budget utilized
-          </div>
+        <div className="bg-tile-peach p-4 sm:p-5 rounded-3xl">
+          <span className="block text-sm font-semibold text-fg mb-2 sm:mb-3">All spending</span>
+          <div className="text-xl sm:text-2xl font-bold tracking-tight text-fg break-words">{money(spending.total)}</div>
+          <div className="mt-2 text-xs text-fg-muted font-medium">In {monthName}</div>
         </div>
-
-        <div className="bg-tile-butter p-5 rounded-3xl">
-          <span className="block text-sm font-semibold text-fg mb-3">
-            Budget Health
-          </span>
-          <div className="text-2xl font-bold tracking-tight flex items-center gap-2">
-            {overCount > 0 ? (
-              <span className="text-expense-text flex items-center gap-1.5">
-                <AlertCircle size={22} />
-                {overCount} Exceeded
-              </span>
-            ) : (
-              <span className="text-income-text flex items-center gap-1.5">
-                <CheckCircle2 size={22} />
-                On Track
-              </span>
-            )}
+        <div className={`bg-tile-butter p-4 sm:p-5 rounded-3xl ${isCurrentMonth ? '' : 'col-span-2 lg:col-span-1'}`}>
+          <span className="block text-sm font-semibold text-fg mb-2 sm:mb-3">Budget health</span>
+          <div className={`text-xl sm:text-2xl font-bold tracking-tight ${overCount > 0 ? 'text-expense-text' : 'text-income-text'}`}>
+            {overCount > 0 ? `${overCount} exceeded` : 'On track'}
           </div>
           <div className="mt-2 text-xs text-fg-muted font-medium">
-            {formatCurrency(totalRemaining, settings.currency, false)} safe to spend
+            {overview
+              ? `${money(Math.abs(overview.remaining), false)} ${overview.remaining >= 0 ? 'left' : 'over'}${overview.isCap ? ' of your cap' : ''}`
+              : 'No limits set'}
           </div>
         </div>
       </div>
+
+      {/* Overall cap */}
+      <section aria-labelledby="cap-title" className="card p-5 space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h3 id="cap-title" className="text-sm font-semibold text-fg">Overall monthly cap</h3>
+            <p className="text-xs text-fg-muted">
+              {overallBudget
+                ? `${money(spending.total)} of ${money(overallBudget.monthlyLimit, false)} spent in all categories`
+                : 'One limit for everything you spend, on top of category budgets'}
+            </p>
+          </div>
+          <button onClick={() => setIsCapOpen(true)} className="btn btn-secondary flex-shrink-0">
+            {overallBudget ? 'Edit cap' : 'Set cap'}
+          </button>
+        </div>
+        {overallBudget && (
+          <>
+            <ProgressBar
+              percentage={capUsed}
+              label="Overall monthly cap used"
+              tone={capUsed >= 100 ? 'expense' : capUsed >= overallBudget.alertThresholdPercentage ? 'warn' : 'income'}
+            />
+            <div className="flex justify-between text-xs text-fg-muted font-medium">
+              <span>{capUsed}% used</span>
+              <span className={spending.total > overallBudget.monthlyLimit ? 'text-expense-text font-semibold' : ''}>
+                {money(Math.abs(overallBudget.monthlyLimit - spending.total), false)}{' '}
+                {spending.total > overallBudget.monthlyLimit ? 'over' : 'left'}
+              </span>
+            </div>
+          </>
+        )}
+      </section>
 
       {/* Budgets Grid */}
       {budgetStats.length === 0 ? (
@@ -269,6 +319,8 @@ export const BudgetManager: React.FC = () => {
           })}
         </div>
       )}
+
+      <BudgetModal isOpen={isCapOpen} onClose={() => setIsCapOpen(false)} budgetToEdit={overallBudget} isOverallCap />
 
       {/* Budget Modal */}
       <BudgetModal

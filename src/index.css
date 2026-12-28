@@ -378,3 +378,99 @@ select {
     scroll-behavior: auto !important;
   }
 }
+
+/* Printable monthly summary (MonthlySummarySheet.tsx). Always black on white, whatever the theme. */
+.print-sheet {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 16mm;
+  }
+
+  html:has(.print-sheet),
+  html:has(.print-sheet) body {
+    background: #fff !important;
+  }
+
+  body:has(> .print-sheet) > :not(.print-sheet) {
+    display: none !important;
+  }
+
+  .print-sheet {
+    display: block;
+    color: #111;
+    font-size: 11pt;
+    line-height: 1.45;
+  }
+
+  .print-sheet h1 {
+    font-size: 20pt;
+    font-weight: 700;
+  }
+
+  .print-sheet h2 {
+    margin: 8mm 0 2mm;
+    font-size: 13pt;
+    font-weight: 700;
+    break-after: avoid;
+  }
+
+  .print-sheet p {
+    color: #444;
+    font-size: 9pt;
+    margin-top: 2mm;
+  }
+
+  .print-sheet dl {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4mm;
+    margin-top: 6mm;
+  }
+
+  .print-sheet dl > div {
+    border: 1px solid #bbb;
+    border-radius: 3mm;
+    padding: 3mm;
+  }
+
+  .print-sheet dt {
+    color: #444;
+    font-size: 9pt;
+  }
+
+  .print-sheet dd {
+    font-size: 12pt;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+  }
+
+  .print-sheet table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  .print-sheet th,
+  .print-sheet td {
+    padding: 1.6mm 2mm;
+    border-bottom: 1px solid #ddd;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .print-sheet th:first-child,
+  .print-sheet td:first-child {
+    text-align: left;
+  }
+
+  .print-sheet tr {
+    break-inside: avoid;
+  }
+
+  .print-sheet .total td {
+    border-top: 1px solid #111;
+    font-weight: 700;
+  }
+}

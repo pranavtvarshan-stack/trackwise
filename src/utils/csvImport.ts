@@ -1,5 +1,6 @@
-import { EntryType, Transaction } from '../types';
-import { touchesAccount } from './accounts';
+import { Account, EntryType, Transaction } from '../types';
+import { stripCurrency } from './formatters';
+import { alignPaymentMethod, isUsableAccount, touchesAccount } from './accounts';
 import { DateOrder, parseFlexibleDate } from './dates';
 
 // ── Reading the file ─────────────────────────────────────────────────────────
@@ -141,7 +142,7 @@ export function parseAmount(raw: string | undefined): ParsedAmount | null {
     marker = typeFromWord(word[2]);
     text = word[3] ?? word[1];
   }
-  text = text.replace(/₹|\brs\b\.?|\binr\b/gi, '').replace(/[,\s]/g, '').replace(/−/g, '-');
+  text = stripCurrency(text).replace(/[,\s]/g, '').replace(/−/g, '-');
   let sign: ParsedAmount['sign'] = null;
   const parenthesised = /^\((.*)\)$/.exec(text);
   if (parenthesised) {
@@ -176,6 +177,9 @@ export interface RowOverride {
   date?: string;
   type?: EntryType;
   include?: boolean;
+  categoryId?: string;
+  /** Set when the row is a transfer: the other account, or '' until one is chosen. Null turns it back. */
+  transferWith?: string | null;
 }
 
 export type RowStatus =
@@ -184,7 +188,16 @@ export type RowStatus =
   | 'invalid_date'
   | 'invalid_amount'
   | 'needs_type'
+  | 'needs_account' // a transfer without its other account
   | 'blank'; // no date and no amount: statement footers and separators
+
+/** Why a row looks like money moving between the user's own accounts. */
+export interface TransferHint {
+  reason: 'match' | 'keyword';
+  otherAccountId: string; // '' when it cannot be told
+  /** The other half, already recorded as income or an expense in that account. */
+  matchId?: string;
+}
 
 export interface CsvRow {
   index: number;
@@ -194,7 +207,15 @@ export interface CsvRow {
   title: string;
   reference: string;
   amount: number | null;
+  /** For a transfer, the direction: 'expense' leaves this account, 'income' arrives in it. */
   type: EntryType | null;
+  /** '' uses the default category for the type. */
+  categoryId: string;
+  transferHint: TransferHint | null;
+  /** Null for income and expenses. */
+  transferWith: string | null;
+  /** The matching half of this transfer is already recorded. */
+  isRecordedTransfer: boolean;
   status: RowStatus;
   /** Will be imported. Only ready rows and explicitly included duplicates can be. */
   selected: boolean;
@@ -208,6 +229,10 @@ export interface BuildOptions {
   accountId: string;
   existing: Transaction[];
   overrides?: Record<number, RowOverride>;
+  /** Finds a category from the description, for example with the user's rules. */
+  categorize?: (description: string, type: EntryType) => string | undefined;
+  /** Needed to suggest transfers. */
+  accounts?: Account[];
 }
 
 function readMoney(
@@ -247,22 +272,30 @@ export function importKeyFor(row: Pick<CsvRow, 'date' | 'amount' | 'title' | 're
  * means two genuine identical purchases on the same day are both imported the first time,
  * and both recognised the second time.
  */
-function findDuplicates(rows: CsvRow[], existing: Transaction[], accountId: string): Set<number> {
+function findDuplicates(
+  rows: CsvRow[],
+  existing: Transaction[],
+  accountId: string
+): { duplicates: Set<number>; recordedTransfers: Set<number> } {
   const known = existing
     .filter((tx) => !tx.isDeleted && touchesAccount(tx, accountId))
     .map((tx) => {
       const [date, amount, text, ref = ''] = (tx.importKey ?? '').split('|');
       const keys = new Set([[tx.date, tx.amount.toFixed(2), normalizeText(tx.title)].join('|')]);
       if (text !== undefined) keys.add([date, amount, text].join('|'));
-      return { keys, ref, refKey: ref && [date, amount, ref].join('|') };
+      const transferKey =
+        tx.type === 'transfer' ? [tx.date, tx.amount.toFixed(2), tx.accountId === accountId ? 'expense' : 'income'].join('|') : '';
+      return { keys, ref, refKey: ref && [date, amount, ref].join('|'), transferKey };
     });
 
   const byRef = new Map<string, number[]>();
   const byText = new Map<string, number[]>();
+  const byTransfer = new Map<string, number[]>();
   const index = (map: Map<string, number[]>, key: string, i: number) => map.set(key, [...(map.get(key) ?? []), i]);
   known.forEach((tx, i) => {
     if (tx.refKey) index(byRef, tx.refKey, i);
     for (const key of tx.keys) index(byText, key, i);
+    if (tx.transferKey) index(byTransfer, tx.transferKey, i);
   });
 
   const used = new Set<number>();
@@ -286,7 +319,62 @@ function findDuplicates(rows: CsvRow[], existing: Transaction[], accountId: stri
     // Same text but two different bank references means two different payments.
     claim(row, byText.get([date, amount, text].join('|')), (i) => !ref || !known[i].ref || known[i].ref === ref);
   }
-  return duplicates;
+  // The other bank words the same transfer differently, so match it on date, amount and direction.
+  const recordedTransfers = new Set<number>();
+  for (const row of candidates) {
+    if (duplicates.has(row.index) || row.type === null) continue;
+    claim(row, byTransfer.get([row.date, row.amount!.toFixed(2), row.type].join('|')), () => true);
+    if (duplicates.has(row.index)) recordedTransfers.add(row.index);
+  }
+  return { duplicates, recordedTransfers };
+}
+
+const CARD_PAYMENT =
+  /credit ?card\b.*\b(payment|pymt|pmt|bill)|\b(cc|card)[ -]*(bill)?[ -]*(payment|pymt|pmt|pay)\b|\bcred(\.club| club)?\b|payment received.*thank you|autopay.*card/i;
+const CASH_WITHDRAWAL = /\batm\b|\bnwd\b|\bawl\b|cash (wdl|withdrawal)/i;
+const OWN_TRANSFER = /\b(self|own)[ -]*(transfer|account|a\/c|acct|trf|tfr)|(transfer|trf|tfr) (to|from) (self|own)|\bto self\b/i;
+
+/**
+ * Suggests rows that move money between the user's own accounts. A row matches when another account
+ * has the same amount on the same day in the opposite direction, or when its text says so. These
+ * are only suggestions: the user decides.
+ */
+export function detectTransfers(
+  rows: Pick<CsvRow, 'index' | 'date' | 'amount' | 'type' | 'title'>[],
+  accountId: string,
+  existing: Transaction[],
+  accounts: Account[]
+): Map<number, TransferHint> {
+  const hints = new Map<number, TransferHint>();
+  const others = accounts.filter((a) => isUsableAccount(a) && a.id !== accountId);
+  const otherIds = new Set(others.map((a) => a.id));
+  const current = accounts.find((a) => a.id === accountId);
+  const only = (matching: Account[]) => (matching.length === 1 ? matching[0].id : '');
+
+  const byKey = new Map<string, Transaction[]>();
+  const keyOf = (date: string, amount: number, type: string) => `${date}|${amount.toFixed(2)}|${type}`;
+  for (const tx of existing) {
+    if (tx.isDeleted || tx.type === 'transfer' || !otherIds.has(tx.accountId)) continue;
+    const key = keyOf(tx.date, tx.amount, tx.type);
+    byKey.set(key, [...(byKey.get(key) ?? []), tx]);
+  }
+
+  for (const row of rows) {
+    if (row.type === null || row.date === null || row.amount === null) continue;
+    const match = byKey.get(keyOf(row.date, row.amount, row.type === 'expense' ? 'income' : 'expense'))?.shift();
+    if (match) {
+      hints.set(row.index, { reason: 'match', otherAccountId: match.accountId, matchId: match.id });
+    } else if (CASH_WITHDRAWAL.test(row.title) && row.type === 'expense') {
+      hints.set(row.index, { reason: 'keyword', otherAccountId: only(others.filter((a) => a.type === 'cash')) });
+    } else if (CARD_PAYMENT.test(row.title)) {
+      // On a card's own statement, the payment comes from a bank
+      const wanted = current?.type === 'credit_card' ? 'bank' : 'credit_card';
+      hints.set(row.index, { reason: 'keyword', otherAccountId: only(others.filter((a) => a.type === wanted)) });
+    } else if (OWN_TRANSFER.test(row.title)) {
+      hints.set(row.index, { reason: 'keyword', otherAccountId: only(others) });
+    }
+  }
+  return hints;
 }
 
 /** Turns raw CSV rows into preview rows. Nothing is guessed: anything uncertain is flagged. */
@@ -308,13 +396,23 @@ export function buildImportRows(dataRows: string[][], options: BuildOptions): Cs
       reference: m.reference >= 0 ? (row[m.reference] ?? '').trim() : '',
       amount: money.amount,
       type: override.type ?? money.type,
+      categoryId: '',
+      transferHint: null,
+      transferWith: override.transferWith ?? null,
+      isRecordedTransfer: false,
       status: 'ready',
       selected: false,
       unresolved: false,
     };
   });
 
-  const duplicates = findDuplicates(rows, options.existing, options.accountId);
+  const { duplicates, recordedTransfers } = findDuplicates(rows, options.existing, options.accountId);
+  const hints = detectTransfers(
+    rows.filter((r) => !duplicates.has(r.index)),
+    options.accountId,
+    options.existing,
+    options.accounts ?? []
+  );
   return rows.map((row) => {
     let status: RowStatus = 'ready';
     if (row.amount === null) status = row.date === null ? 'blank' : 'invalid_amount';
@@ -324,10 +422,18 @@ export function buildImportRows(dataRows: string[][], options: BuildOptions): Cs
     // A duplicate the user chooses to import anyway still needs a direction.
     const include = overrides[row.index]?.include;
     if (status === 'duplicate' && include && row.type === null) status = 'needs_type';
+    if (status === 'ready' && row.transferWith !== null && (!row.transferWith || row.transferWith === options.accountId)) {
+      status = 'needs_account';
+    }
 
-    const isProblem = status === 'invalid_date' || status === 'invalid_amount' || status === 'needs_type';
+    const isProblem = 
+      status === 'invalid_date' || status === 'invalid_amount' || status === 'needs_type' || status === 'needs_account';
     return {
       ...row,
+      categoryId:
+        overrides[row.index]?.categoryId ?? (row.type ? options.categorize?.(row.title, row.type) : undefined) ?? '',
+      transferHint: hints.get(row.index) ?? null,
+      isRecordedTransfer: recordedTransfers.has(row.index),
       status,
       selected: status === 'ready' ? include !== false : status === 'duplicate' && include === true,
       unresolved: isProblem && include !== false,
@@ -341,24 +447,66 @@ export interface ImportDefaults {
   expenseCategoryId: string;
   incomeCategoryId: string;
   fileName: string;
+  /** Used to pick a payment method that fits the account a transfer leaves. */
+  accounts?: Account[];
+}
+
+/** An entry in another account that turns out to be the other half of a transfer. */
+export interface TransferConversion {
+  id: string;
+  changes: Partial<Transaction>;
+}
+
+type ReadyRow = CsvRow & { date: string; amount: number; type: EntryType };
+const isReady = (row: CsvRow): row is ReadyRow =>
+  row.selected && row.date !== null && row.amount !== null && row.type !== null;
+
+/** The recorded half this transfer should join, if the user kept the suggested account. */
+const linkedEntry = (row: CsvRow): string | undefined =>
+  row.transferWith && row.transferHint?.otherAccountId === row.transferWith ? row.transferHint.matchId : undefined;
+
+function transferFields(row: ReadyRow, defaults: Pick<ImportDefaults, 'accountId' | 'paymentMethod' | 'accounts'>) {
+  const [from, to] = row.type === 'expense' ? [defaults.accountId, row.transferWith!] : [row.transferWith!, defaults.accountId];
+  return {
+    type: 'transfer' as const,
+    categoryId: '',
+    splits: undefined,
+    owed: undefined,
+    settles: undefined,
+    accountId: from,
+    transferToAccountId: to,
+    paymentMethod: alignPaymentMethod(defaults.paymentMethod, defaults.accounts?.find((a) => a.id === from)?.type),
+  };
 }
 
 /** The transactions to add, for the rows that are selected. */
 export function toTransactions(rows: CsvRow[], defaults: ImportDefaults): Omit<Transaction, 'id' | 'createdAt'>[] {
-  return rows.flatMap((row) => {
-    if (!row.selected || row.date === null || row.amount === null || row.type === null) return [];
+  return rows.filter(isReady).flatMap((row) => {
+    if (linkedEntry(row)) return []; // see toConversions
     return [
       {
         title: row.title,
         amount: row.amount,
         type: row.type,
-        categoryId: row.type === 'income' ? defaults.incomeCategoryId : defaults.expenseCategoryId,
+        categoryId: row.categoryId || (row.type === 'income' ? defaults.incomeCategoryId : defaults.expenseCategoryId),
         date: row.date,
         accountId: defaults.accountId,
         paymentMethod: defaults.paymentMethod,
+        ...(row.transferWith && transferFields(row, defaults)),
         notes: `Imported from ${defaults.fileName}${row.reference ? ` · Ref: ${row.reference}` : ''}`,
         importKey: importKeyFor(row),
       },
     ];
+  });
+}
+
+/**
+ * Selected transfers whose other half is already recorded. That entry becomes the transfer, so the
+ * money is not counted once in each account.
+ */
+export function toConversions(rows: CsvRow[], defaults: ImportDefaults): TransferConversion[] {
+  return rows.filter(isReady).flatMap((row) => {
+    const id = linkedEntry(row);
+    return id ? [{ id, changes: transferFields(row, defaults) }] : [];
   });
 }

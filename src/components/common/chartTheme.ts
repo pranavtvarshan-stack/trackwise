@@ -1,3 +1,5 @@
+import { areAmountsHidden } from '../../utils/formatters';
+
 /** Shared chart styling. CSS variables make charts follow the light and dark themes by themselves. */
 export const CHART_COLORS = {
   income: 'rgb(var(--income-vivid))',
@@ -30,9 +32,11 @@ export const TOOLTIP_PROPS = {
   },
 };
 
-/** Short axis labels in Indian units: 2500 → 2.5k, 150000 → 1.5L, 20000000 → 2Cr. */
-export function formatAxisAmount(value: number): string {
-  const units: [number, string][] = [[1e7, 'Cr'], [1e5, 'L'], [1e3, 'k']];
+/** Short axis labels: 2500 → 2.5k, then 1.5L and 2Cr for rupees, or 1.5M and 2B for other currencies. */
+export function formatAxisAmount(value: number, currencyCode = 'INR'): string {
+  if (areAmountsHidden()) return '••';
+  const units: [number, string][] =
+    currencyCode === 'INR' ? [[1e7, 'Cr'], [1e5, 'L'], [1e3, 'k']] : [[1e9, 'B'], [1e6, 'M'], [1e3, 'k']];
   const unit = units.find(([size]) => Math.abs(value) >= size);
   return unit ? `${Math.round((value / unit[0]) * 10) / 10}${unit[1]}` : String(value);
 }

@@ -24,11 +24,15 @@ import {
 } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
 import { useGoogleAuth } from '../../context/GoogleAuthContext';
-import { CURRENCIES } from '../../constants/defaults';
+import { CURRENCIES, DATE_FORMATS } from '../../constants/defaults';
+import { format } from 'date-fns';
+import { formatCurrencyExact, hasDecimals } from '../../utils/formatters';
+import { FIELD_CLASS, LABEL_CLASS } from '../common/formStyles';
 import { Category, EntryType, PaymentMethodItem } from '../../types';
 import { CategoryIcon } from '../common/CategoryIcon';
 import { CATEGORY_ICON_NAMES, PAYMENT_METHOD_ICON_NAMES } from '../common/iconRegistry';
 import { LegalLinks } from '../legal/LegalLinks';
+import { RulesManager } from './RulesManager';
 import { DisconnectSection } from './DisconnectSection';
 
 const PRESET_COLORS = [
@@ -276,18 +280,37 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
-              Default Currency
-            </label>
-            <div className="w-full px-3.5 py-2.5 bg-muted border border-line rounded-xl text-xs font-semibold text-fg flex items-center justify-between">
-              <span className="flex items-center gap-2">
-                <span className="font-semibold text-accent-text">₹</span>
-                <span>Indian Rupee (INR)</span>
-              </span>
-              <span className="text-xs text-income-text font-semibold bg-income-soft border border-income-line px-2.5 py-0.5 rounded-full">
-                Active Default
-              </span>
-            </div>
+            <label htmlFor="setting-currency" className={LABEL_CLASS}>Currency</label>
+            <select
+              id="setting-currency"
+              value={settings.currency.code}
+              onChange={(e) => updateSettings({ currency: CURRENCIES.find((c) => c.code === e.target.value) ?? CURRENCIES[0] })}
+              aria-describedby="currency-hint"
+              className={FIELD_CLASS}
+            >
+              {CURRENCIES.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.name} ({c.symbol === c.code ? c.code : `${c.symbol} ${c.code}`})
+                </option>
+              ))}
+            </select>
+            <p id="currency-hint" className="mt-1.5 text-xs text-fg-muted">
+              Changes how amounts are shown. Existing amounts are not converted.
+            </p>
+          </div>
+
+          <div>
+            <label htmlFor="setting-date-format" className={LABEL_CLASS}>Date Format</label>
+            <select
+              id="setting-date-format"
+              value={settings.dateFormat}
+              onChange={(e) => updateSettings({ dateFormat: e.target.value })}
+              className={FIELD_CLASS}
+            >
+              {DATE_FORMATS.map((f) => (
+                <option key={f} value={f}>{format(new Date(), f)} ({f.toUpperCase()})</option>
+              ))}
+            </select>
           </div>
 
           <div>
@@ -302,7 +325,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
                   onChange={(e) => updateSettings({ showDecimals: e.target.checked })}
                   className="rounded text-accent-text focus:ring-accent w-4 h-4"
                 />
-                <span>Show paise / decimals (e.g. ₹10.50 vs ₹10)</span>
+                <span>{hasDecimals(settings.currency)
+                  ? `Show decimals (e.g. ${formatCurrencyExact(10.5, settings.currency)} vs ${formatCurrencyExact(10, settings.currency, false)})`
+                  : `Show decimals (${settings.currency.name} has none)`}</span>
               </label>
             </div>
           </div>
@@ -460,6 +485,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
           </div>
         </div>
       </div>
+
+      <RulesManager />
 
       {/* 4. Payment Methods Manager */}
       <div className="card p-5 sm:p-6 space-y-5">
@@ -843,12 +870,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
           <div>
             <h4 className="text-sm font-semibold text-expense-text">Clear All Transactions</h4>
             <p className="text-xs text-fg-muted">
-              Delete all transactions, budgets and recurring items, here and in your Google Sheet. Accounts and categories are kept, and every account balance is reset to 0.
+              Delete all transactions, budgets, savings goals and recurring items, here and in your Google Sheet. Accounts and categories are kept, and every account balance is reset to 0.
             </p>
           </div>
           <button
             onClick={() => {
-              if (confirm('Are you sure you want to delete ALL transactions, budgets and recurring items, and reset every account balance to 0? This cannot be undone.')) {
+              if (confirm('Are you sure you want to delete ALL transactions, budgets, savings goals and recurring items, and reset every account balance to 0? This cannot be undone.')) {
                 clearData();
                 showNotification('All transactions cleared and account balances reset.');
               }

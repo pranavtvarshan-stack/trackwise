@@ -1,4 +1,4 @@
-/** Money entering or leaving the user's finances. Used by categories, budgets and recurring items. */
+/** Money entering or leaving the user's finances. Used by categories and budgets. */
 export type EntryType = 'expense' | 'income';
 
 /** A ledger entry. A 'transfer' moves money between two of the user's own accounts. */
@@ -10,6 +10,8 @@ export interface SyncMeta {
   isDeleted?: boolean;
   rev?: number;
   syncStatus?: 'pending' | 'synced';
+  /** Version of the optional fields kept in the Details tab. See utils/extras.ts. */
+  extraRev?: number;
 }
 
 export type AccountType = 'bank' | 'cash' | 'credit_card' | 'wallet';
@@ -21,6 +23,9 @@ export interface Account extends SyncMeta {
   openingBalance: number; // negative for money owed, e.g. on a credit card
   isDefault: boolean;
   isArchived?: boolean; // hidden from pickers; still counted in the combined total
+  creditLimit?: number; // these three are for credit cards
+  statementDay?: number; // 1-31
+  dueDay?: number; // 1-31
   createdAt: string; // ISO
   updatedAt: string; // ISO
 }
@@ -44,6 +49,27 @@ export interface Category extends SyncMeta {
   isDefault?: boolean;
 }
 
+/** "Descriptions that match this pattern go in this category." */
+export interface CategoryRule extends SyncMeta {
+  id: string;
+  pattern: string; // keywords separated by "|", or a regular expression
+  categoryId: string;
+  createdAt: string; // ISO
+}
+
+/** Part of a transaction that belongs to one category. */
+export interface SplitPart {
+  categoryId: string;
+  amount: number;
+}
+
+/** Part of an expense that someone else will pay back. */
+export interface OwedShare {
+  id: string;
+  person: string;
+  amount: number;
+}
+
 export interface Transaction {
   id: string;
   title: string;
@@ -62,6 +88,10 @@ export interface Transaction {
   importKey?: string; // identifies the statement row this was imported from
   tags?: string[];
   recurringId?: string;
+  splits?: SplitPart[]; // used only while they add up to the amount
+  owed?: OwedShare[]; // expenses only
+  settles?: string; // ID of the OwedShare this money pays back, so it is not income
+  extraRev?: number;
   createdAt: string;
   updatedAt?: string;
   isDeleted?: boolean;
@@ -104,9 +134,11 @@ export interface RecurringTransaction {
   id: string;
   title: string;
   amount: number;
-  type: EntryType;
-  categoryId: string;
+  type: TransactionType;
+  categoryId: string; // empty for transfers
   accountId: string;
+  transferToAccountId?: string; // only when type === 'transfer'
+  extraRev?: number;
   paymentMethod: PaymentMethod;
   frequency: 'daily' | 'weekly' | 'monthly' | 'yearly';
   nextDueDate: string; // YYYY-MM-DD
@@ -119,6 +151,17 @@ export interface RecurringTransaction {
   syncStatus?: 'pending' | 'synced';
 }
 
+export interface SavingsGoal extends SyncMeta {
+  id: string;
+  name: string;
+  targetAmount: number;
+  currentAmount: number;
+  targetDate?: string; // YYYY-MM-DD
+  linkedAccountId?: string;
+  createdAt: string; // ISO
+  updatedAt: string; // ISO
+}
+
 /** Everything that belongs to one user. Collections include soft-deleted tombstones. */
 export interface SyncDataset {
   transactions: Transaction[];
@@ -127,6 +170,8 @@ export interface SyncDataset {
   accounts: Account[];
   categories: Category[];
   paymentMethods: PaymentMethodItem[];
+  rules: CategoryRule[];
+  goals: SavingsGoal[];
 }
 
 export interface SyncResult {
@@ -150,6 +195,7 @@ export interface UserSettings {
   theme: 'light' | 'dark' | 'system';
   showDecimals: boolean;
   dateFormat: string;
+  hideAmounts?: boolean; // shows ₹•••• instead of amounts, on this device only
 }
 
 export type DateRangePreset = 
@@ -168,6 +214,9 @@ export interface FilterState {
   accountId: string; // 'all' or an account ID
   paymentMethod: string;
   type: 'all' | TransactionType;
+  minAmount?: number;
+  maxAmount?: number;
+  receipt: 'all' | 'with' | 'without';
   searchQuery: string;
   sortBy: 'date_desc' | 'date_asc' | 'amount_desc' | 'amount_asc';
 }

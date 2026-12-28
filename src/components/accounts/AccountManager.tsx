@@ -1,21 +1,34 @@
 import React, { useMemo, useState } from 'react';
-import { Archive, ArchiveRestore, Edit2, Plus, Star, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, Edit2, Plus, Scale, Star, Trash2 } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
 import { Account } from '../../types';
 import { ACCOUNT_TYPE_ICONS, ACCOUNT_TYPE_LABELS, isUsableAccount, touchesAccount } from '../../utils/accounts';
 import { formatCurrency } from '../../utils/formatters';
 import { CategoryIcon } from '../common/CategoryIcon';
 import { ACCOUNT_TILES } from '../common/accountTiles';
+import { billPayment, cardStatus } from '../../utils/creditCards';
+import { TransactionDraft } from '../../utils/duplicate';
+import { format } from 'date-fns';
 import { AccountForm } from './AccountForm';
+import { CardDetails } from './CardDetails';
 import { DeleteAccountDialog } from './DeleteAccountDialog';
+import { ReconcileDialog } from './ReconcileDialog';
 
 const ACTION =
   'inline-flex items-center gap-1 px-2.5 min-h-[36px] rounded-full text-xs font-semibold text-fg bg-surface hover:bg-muted transition-colors disabled:opacity-40 disabled:cursor-not-allowed';
 
-export const AccountManager: React.FC = () => {
+interface AccountManagerProps {
+  /** Opens the form for a new transaction with these values filled in. */
+  onOpenDraft: (draft: TransactionDraft) => void;
+}
+
+export const AccountManager: React.FC<AccountManagerProps> = ({ onOpenDraft }) => {
   const { accounts, transactions, accountBalances, totalBalance, defaultAccount, settings, updateAccount, setDefaultAccount } =
     useExpense();
   const [editing, setEditing] = useState<Account | 'new' | null>(null);
+  const [reconciling, setReconciling] = useState<Account | null>(null);
+  const [message, setMessage] = useState('');
+  const today = format(new Date(), 'yyyy-MM-dd');
   const [deleting, setDeleting] = useState<Account | null>(null);
 
   const active = accounts.filter(isUsableAccount);
@@ -30,6 +43,8 @@ export const AccountManager: React.FC = () => {
     const isDefault = account.id === defaultAccount?.id;
     const canDelete = active.some((a) => a.id !== account.id);
     const count = counts.get(account.id) ?? 0;
+    const card = account.type === 'credit_card' ? cardStatus(account, balance, transactions, today) : null;
+    const payment = card && billPayment(account, card.used, accounts);
     return (
       <li key={account.id} className={`${ACCOUNT_TILES[account.type]} rounded-3xl p-4 sm:p-5 space-y-3`}>
         <div className="flex items-start justify-between gap-3">
@@ -58,9 +73,20 @@ export const AccountManager: React.FC = () => {
             Opening balance {formatCurrency(account.openingBalance, settings.currency, settings.showDecimals)}
           </p>
         </div>
+        {card && (
+          <CardDetails
+            name={account.name}
+            limit={account.creditLimit}
+            status={card}
+            onPay={payment ? () => onOpenDraft(payment) : undefined}
+          />
+        )}
         <div className="flex flex-wrap gap-1.5 pt-1">
           <button type="button" onClick={() => setEditing(account)} className={ACTION}>
             <Edit2 size={12} /> Edit
+          </button>
+          <button type="button" onClick={() => setReconciling(account)} className={ACTION}>
+            <Scale size={12} /> Reconcile balance
           </button>
           {!isDefault && !account.isArchived && (
             <button type="button" onClick={() => setDefaultAccount(account.id)} className={ACTION}>
@@ -118,7 +144,13 @@ export const AccountManager: React.FC = () => {
         </button>
       </div>
 
-      <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">{active.map(renderAccount)}</ul>
+      {message && (
+        <p role="status" className="px-4 py-2.5 rounded-xl text-xs font-semibold bg-income-soft border border-income-line text-income-text">
+          {message}
+        </p>
+      )}
+
+      <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-start">{active.map(renderAccount)}</ul>
 
       {archived.length > 0 && (
         <section className="space-y-3">
@@ -133,6 +165,16 @@ export const AccountManager: React.FC = () => {
       )}
 
       {editing && <AccountForm account={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
+      {reconciling && (
+        <ReconcileDialog
+          account={reconciling}
+          onClose={() => setReconciling(null)}
+          onDone={(text) => {
+            setReconciling(null);
+            setMessage(text);
+          }}
+        />
+      )}
       {deleting && <DeleteAccountDialog account={deleting} onClose={() => setDeleting(null)} />}
     </div>
   );

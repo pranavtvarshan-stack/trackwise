@@ -1,8 +1,10 @@
 import { Account, Budget, Category, PaymentMethodItem, Transaction, UserSettings } from '../types';
 import { format } from 'date-fns';
 import { paymentMethodLabel, roundMoney } from './formatters';
+import { isOverall } from './budgets';
+import { validSplits } from './shares';
 import { ACCOUNT_TYPE_LABELS } from './accounts';
-import { CURRENCIES } from '../constants/defaults';
+import { CURRENCIES, DATE_FORMATS } from '../constants/defaults';
 
 // Financial data lives in IndexedDB (idbStorage.ts). Only settings are kept here.
 const SETTINGS_KEY = 'trackwise_settings_v1';
@@ -11,17 +13,21 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   currency: CURRENCIES[0], // INR (₹) default
   theme: 'light',
   showDecimals: true,
-  dateFormat: 'MMM dd, yyyy',
+  dateFormat: DATE_FORMATS[0],
 };
+
+/** Settings from storage or a backup, with a currency and date format this version knows. */
+export const cleanSettings = (settings: UserSettings): UserSettings => ({
+  ...settings,
+  currency: CURRENCIES.find((c) => c.code === settings.currency?.code) ?? CURRENCIES[0],
+  dateFormat: DATE_FORMATS.includes(settings.dateFormat) ? settings.dateFormat : DATE_FORMATS[0],
+});
 
 export const getStoredSettings = (): UserSettings => {
   const data = localStorage.getItem(SETTINGS_KEY);
   if (!data) return DEFAULT_USER_SETTINGS;
   try {
-    const parsed = { ...DEFAULT_USER_SETTINGS, ...JSON.parse(data) };
-    // Ensure currency defaults to INR (₹)
-    if (parsed.currency?.code !== 'INR') parsed.currency = CURRENCIES[0];
-    return parsed;
+    return cleanSettings({ ...DEFAULT_USER_SETTINGS, ...JSON.parse(data) });
   } catch {
     return DEFAULT_USER_SETTINGS;
   }
@@ -66,7 +72,7 @@ export const exportTransactionsAsCSV = (transactions: Transaction[], options: Ex
     csvRow(['=== TRANSACTIONS ===']),
     csvRow([
       'ID', 'Date', 'Title', 'Type', 'Category', `Amount (${sym})`, 'Account', 'Transfer To',
-      'Payment Method', 'Notes', 'Tags', 'Updated At',
+      'Payment Method', 'Notes', 'Tags', 'Updated At', 'Split', 'Owed By Others',
     ]),
   ];
   for (const t of transactions) {
@@ -76,6 +82,8 @@ export const exportTransactionsAsCSV = (transactions: Transaction[], options: Ex
       accountName(t.accountId), isTransfer ? accountName(t.transferToAccountId) : '',
       isTransfer ? '' : paymentMethodLabel(t.paymentMethod, options.paymentMethods),
       t.notes || '', (t.tags || []).join(';'), t.updatedAt || t.createdAt || '',
+      (validSplits(t) ?? []).map((p) => `${categoryName(p.categoryId)}: ${p.amount}`).join('; '),
+      t.type === 'expense' ? (t.owed ?? []).map((s) => `${s.person}: ${s.amount}`).join('; ') : '',
     ]));
   }
 
@@ -96,7 +104,7 @@ export const exportTransactionsAsCSV = (transactions: Transaction[], options: Ex
   lines.push('""', csvRow(['=== BUDGETS ===']));
   lines.push(csvRow(['ID', 'Category', `Monthly Limit (${sym})`, 'Alert Threshold (%)', 'Updated At']));
   for (const b of options.budgets) {
-    lines.push(csvRow([b.id, categoryName(b.categoryId), b.monthlyLimit, `${b.alertThresholdPercentage}%`, b.updatedAt || '']));
+    lines.push(csvRow([b.id, isOverall(b) ? 'Overall monthly cap' : categoryName(b.categoryId), b.monthlyLimit, `${b.alertThresholdPercentage}%`, b.updatedAt || '']));
   }
 
   lines.push('""', csvRow(['=== ACCOUNTS ===']));

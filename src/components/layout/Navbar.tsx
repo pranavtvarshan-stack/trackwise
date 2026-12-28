@@ -6,12 +6,14 @@ import {
   Repeat,
   BarChart3,
   Settings,
+  Target,
   Landmark,
   LucideIcon,
   MoreHorizontal,
   Plus,
   Wallet
 } from 'lucide-react';
+import { format } from 'date-fns';
 import { useExpense } from '../../context/ExpenseContext';
 import { Dialog } from '../common/Dialog';
 
@@ -34,6 +36,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'transactions', label: 'Transactions', shortLabel: 'Ledger', icon: ReceiptText, tile: 'bg-tile-peach' },
   { id: 'accounts', label: 'Accounts', shortLabel: 'Accounts', icon: Landmark, tile: 'bg-tile-sky' },
   { id: 'budgets', label: 'Budgets', shortLabel: 'Budgets', icon: PiggyBank, tile: 'bg-tile-mint' },
+  { id: 'goals', label: 'Savings Goals', shortLabel: 'Goals', icon: Target, tile: 'bg-tile-mint' },
   { id: 'recurring', label: 'Subscriptions & Bills', shortLabel: 'Bills', icon: Repeat, tile: 'bg-tile-peach' },
   { id: 'analytics', label: 'Analytics & Insights', shortLabel: 'Insights', icon: BarChart3, tile: 'bg-tile-lilac' },
   { id: 'settings', label: 'Settings', shortLabel: 'Settings', icon: Settings, tile: 'bg-tile-butter' },
@@ -78,7 +81,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab, onOpenA
   const { recurring } = useExpense();
   const [isMoreOpen, setIsMoreOpen] = useState(false);
 
-  const today = new Date().toISOString().split('T')[0];
+  const today = format(new Date(), 'yyyy-MM-dd');
   const dueBillsCount = recurring.filter(r => r.active && r.nextDueDate <= today).length;
   const isMoreActive = MORE_ITEMS.some((item) => item.id === activeTab);
   const railIndex = NAV_ITEMS.findIndex((item) => item.id === activeTab);

@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { useExpense } from '../../context/ExpenseContext';
 import { Transaction } from '../../types';
 import { balanceEffect } from '../../utils/accounts';
+import { validSplits } from '../../utils/shares';
 import { formatCurrency } from '../../utils/formatters';
 
 export interface TransactionDisplay {
@@ -37,14 +38,16 @@ export function useTransactionDisplay(): (tx: Transaction) => TransactionDisplay
       }
       const category = categoryMap.get(tx.categoryId);
       const isIncome = tx.type === 'income';
+      const parts = validSplits(tx);
+      const name = category?.name || 'Uncategorized';
       return {
         icon: category?.icon || 'Tag',
         color: category?.color || '#64748b',
-        categoryName: category?.name || 'Uncategorized',
+        categoryName: tx.settles ? 'Paid back to you' : parts ? `${name} + ${parts.length - 1} more` : name,
         accountLabel: nameOf(tx.accountId),
         amountText: `${isIncome ? '+' : '-'}${amount}`,
         amountClass: isIncome ? 'text-income-text' : 'text-fg',
       };
     };
-  }, [accounts, categories, filters.accountId, settings.currency, settings.showDecimals]);
+  }, [accounts, categories, filters.accountId, settings]);
 }

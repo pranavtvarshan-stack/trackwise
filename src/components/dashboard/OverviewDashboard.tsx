@@ -19,7 +19,12 @@ import { AccountFilter } from '../common/AccountFilter';
 import { CategoryIcon } from '../common/CategoryIcon';
 import { useTransactionDisplay } from '../common/useTransactionDisplay';
 import { computeAccountActivity } from '../../utils/accounts';
+import { categoryShares, inCategory, ownAmount, spendByCategory } from '../../utils/shares';
+import { monthBudget, monthSpending } from '../../utils/budgets';
+import { PendingSettlements } from '../common/PendingSettlements';
 import { AccountStrip } from './AccountStrip';
+import { BalanceTrend } from './BalanceTrend';
+import { MonthComparison } from './MonthComparison';
 import { SpendHero } from './SpendHero';
 import { StatCard } from './StatCard';
 import { EmptyState } from '../common/EmptyState';
@@ -63,6 +68,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
     transactions,
     categories, 
     budgets, 
+    overallBudget,
     settings, 
     filters, 
     setFilters,
@@ -86,14 +92,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
 
   // Chart Data: Category Breakdown for Expenses
   const categoryChartData = useMemo(() => {
-    const totals: Record<string, number> = {};
-    filteredTransactions
-      .filter((t) => t.type === 'expense')
-      .forEach((t) => {
-        totals[t.categoryId] = (totals[t.categoryId] || 0) + t.amount;
-      });
-
-    return Object.entries(totals)
+    return [...spendByCategory(filteredTransactions)]
       .map(([catId, amount]) => {
         const cat = categoryMap.get(catId);
         return {
@@ -121,9 +120,9 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
         }
 
         if (tx.type === 'income') {
-          monthMap[key].income += tx.amount;
+          monthMap[key].income += ownAmount(tx);
         } else if (tx.type === 'expense') {
-          monthMap[key].expense += tx.amount;
+          monthMap[key].expense += ownAmount(tx);
         }
       } catch {
         // ignore invalid dates
@@ -143,17 +142,11 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
   const budgetStatusList = useMemo(() => {
     const now = new Date();
     const currentMonthKey = format(now, 'yyyy-MM');
-    const monthlyCategorySpends: Record<string, number> = {};
-
-    transactions
-      .filter((tx) => tx.type === 'expense' && tx.date.startsWith(currentMonthKey))
-      .forEach((tx) => {
-        monthlyCategorySpends[tx.categoryId] = (monthlyCategorySpends[tx.categoryId] || 0) + tx.amount;
-      });
+    const monthlyCategorySpends = spendByCategory(transactions.filter((tx) => tx.date.startsWith(currentMonthKey)));
 
     return budgets.map((b) => {
       const category = categoryMap.get(b.categoryId);
-      const spent = monthlyCategorySpends[b.categoryId] || 0;
+      const spent = monthlyCategorySpends.get(b.categoryId) ?? 0;
       const percentage = Math.round((spent / b.monthlyLimit) * 100);
       const isOver = spent >= b.monthlyLimit;
       const isWarning = spent >= (b.monthlyLimit * b.alertThresholdPercentage) / 100;
@@ -169,12 +162,10 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
     });
   }, [budgets, transactions, categoryMap]);
 
-  const budgetTotals = budgetStatusList.length > 0
-    ? {
-        limit: budgetStatusList.reduce((sum, b) => sum + b.monthlyLimit, 0),
-        spent: budgetStatusList.reduce((sum, b) => sum + b.spent, 0),
-      }
-    : null;
+  const budgetTotals = useMemo(
+    () => monthBudget(budgets, overallBudget, monthSpending(transactions, format(new Date(), 'yyyy-MM'))),
+    [budgets, overallBudget, transactions]
+  );
 
   // Over-budget alerts
   const overBudgets = budgetStatusList.filter((b) => b.isOver);
@@ -192,7 +183,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
 
   // Derived filtered transaction sets for expansions
   const incomeTransactions = useMemo(() => {
-    return filteredTransactions.filter((tx) => tx.type === 'income');
+    return filteredTransactions.filter((tx) => tx.type === 'income' && !tx.settles);
   }, [filteredTransactions]);
 
   const expenseTransactions = useMemo(() => {
@@ -202,7 +193,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
   const topCategoryTransactions = useMemo(() => {
     if (!topSpendingCategory.category) return [];
     return filteredTransactions.filter(
-      (tx) => tx.type === 'expense' && tx.categoryId === topSpendingCategory.category?.id
+      (tx) => tx.type === 'expense' && inCategory(tx, topSpendingCategory.category!.id)
     );
   }, [filteredTransactions, topSpendingCategory]);
 
@@ -227,16 +218,18 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
   const incomeByCategory = useMemo(() => {
     const map: Record<string, { categoryName: string; amount: number; color: string }> = {};
     incomeTransactions.forEach((tx) => {
-      const cat = categoryMap.get(tx.categoryId);
-      const catId = tx.categoryId || 'other';
-      if (!map[catId]) {
-        map[catId] = {
-          categoryName: cat?.name || 'Income',
-          amount: 0,
-          color: cat?.color || '#10b981',
-        };
-      }
-      map[catId].amount += tx.amount;
+      categoryShares(tx).forEach(({ categoryId, amount }) => {
+        const cat = categoryMap.get(categoryId);
+        const catId = categoryId || 'other';
+        if (!map[catId]) {
+          map[catId] = {
+            categoryName: cat?.name || 'Income',
+            amount: 0,
+            color: cat?.color || '#10b981',
+          };
+        }
+        map[catId].amount += amount;
+      });
     });
     return Object.values(map);
   }, [incomeTransactions, categoryMap]);
@@ -635,6 +628,13 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
 
       <AccountStrip onManageAccounts={() => onNavigateToTab('accounts')} />
 
+      <PendingSettlements />
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <BalanceTrend />
+        <MonthComparison />
+      </div>
+
       {/* Charts Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Monthly Cashflow Trend (Income vs Expense) */}
@@ -660,7 +660,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
               <BarChart data={cashflowTrendData} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
                 <CartesianGrid {...GRID_PROPS} />
                 <XAxis dataKey="month" {...AXIS_PROPS} />
-                <YAxis {...AXIS_PROPS} width={48} tickFormatter={formatAxisAmount} />
+                <YAxis {...AXIS_PROPS} width={48} tickFormatter={(value: number) => formatAxisAmount(value, settings.currency.code)} />
                 <Tooltip {...TOOLTIP_PROPS} formatter={(val: number) => formatCurrency(val, settings.currency, settings.showDecimals)} />
                 <Bar dataKey="income" name="Income" fill={CHART_COLORS.income} isAnimationActive={animateCharts()} radius={[4, 4, 0, 0]} maxBarSize={36} />
                 <Bar dataKey="expense" name="Expense" fill={CHART_COLORS.expense} isAnimationActive={animateCharts()} radius={[4, 4, 0, 0]} maxBarSize={36} />
