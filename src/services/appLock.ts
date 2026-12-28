@@ -23,7 +23,7 @@ export interface AppLock {
   iterations: number;
   /** Locks after being away this long. 0 means straight away. */
   minutes: number;
-  /** The fingerprint or face credential, if it is turned on. */
+  /** The fingerprint credential, if it is turned on. */
   credentialId?: string;
 }
 
@@ -118,7 +118,7 @@ export async function checkPin(pin: string, now = Date.now()): Promise<boolean> 
   return false;
 }
 
-// ── Fingerprint or face ──────────────────────────────────────────────────────
+// ── Fingerprint ──────────────────────────────────────────────────────
 
 export async function hasBiometrics(): Promise<boolean> {
   try {
