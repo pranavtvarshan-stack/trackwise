@@ -8,7 +8,11 @@ import { AnchoredPanel } from './AnchoredPanel';
 import { FIELD_CLASS } from './formStyles';
 
 const iso = (d: Date) => format(d, 'yyyy-MM-dd');
+const YEARS_SHOWN = 12;
 const MONTHS = Array.from({ length: 12 }, (_, i) => format(new Date(2026, i, 1), 'MMM'));
+type View = 'days' | 'months' | 'years';
+/** The button above the calendar goes up one level, and from the years back to the months. */
+const NEXT_VIEW: Record<View, View> = { days: 'months', months: 'years', years: 'months' };
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 interface DateFieldProps {
@@ -32,7 +36,7 @@ const Calendar: React.FC<CalendarProps> = ({ label, value, canClear, anchor, onP
   const chosen = parseISO(value);
   /** The day the arrow keys are on. Its month is the one shown. */
   const [active, setActive] = useState(isValid(chosen) ? chosen : parseISO(today));
-  const [view, setView] = useState<'days' | 'months'>('days');
+  const [view, setView] = useState<View>('days');
   const panel = useRef<HTMLDivElement>(null);
   // The arrow keys move the focus. The month buttons keep it where it is.
   const moveFocus = useRef(true);
@@ -47,8 +51,8 @@ const Calendar: React.FC<CalendarProps> = ({ label, value, canClear, anchor, onP
     moveFocus.current = true;
     setActive(date);
   };
-  const step = (by: 1 | -1) => setActive((d) => (view === 'days' ? addMonths(d, by) : addYears(d, by)));
-  const show = (next: 'days' | 'months') => {
+  const step = (by: 1 | -1) => setActive((d) => (view === 'days' ? addMonths(d, by) : addYears(d, view === 'months' ? by : by * YEARS_SHOWN)));
+  const show = (next: View) => {
     moveFocus.current = true;
     setView(next);
   };
@@ -56,7 +60,10 @@ const Calendar: React.FC<CalendarProps> = ({ label, value, canClear, anchor, onP
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (!(e.target as HTMLElement).hasAttribute('data-active')) return;
     const months = view === 'months';
-    const moves: Record<string, () => Date> = {
+    const years = (by: number) => () => addYears(active, by);
+    const moves: Record<string, () => Date> = view === 'years' ? {
+      ArrowLeft: years(-1), ArrowRight: years(1), ArrowUp: years(-3), ArrowDown: years(3), PageUp: years(-YEARS_SHOWN), PageDown: years(YEARS_SHOWN),
+    } : {
       ArrowLeft: () => (months ? addMonths(active, -1) : addDays(active, -1)),
       ArrowRight: () => (months ? addMonths(active, 1) : addDays(active, 1)),
       ArrowUp: () => (months ? addMonths(active, -3) : addDays(active, -7)),
@@ -71,6 +78,8 @@ const Calendar: React.FC<CalendarProps> = ({ label, value, canClear, anchor, onP
     go(moves[e.key]());
   };
 
+  const firstYear = active.getFullYear() - (active.getFullYear() % YEARS_SHOWN);
+  const yearsLabel = `${firstYear} – ${firstYear + YEARS_SHOWN - 1}`;
   const first = startOfWeek(startOfMonth(active));
   // Always six weeks, so the size does not jump between months
   const weeks = Array.from({ length: 6 }, (_, w) => Array.from({ length: 7 }, (_, d) => addDays(first, w * 7 + d)));
@@ -78,20 +87,20 @@ const Calendar: React.FC<CalendarProps> = ({ label, value, canClear, anchor, onP
   return (
     <AnchoredPanel ref={panel} label={`Choose ${label.toLowerCase()}`} anchor={anchor} height={440} onClose={onClose} onKeyDown={onKeyDown}>
       <div className="flex items-center justify-between gap-1 mb-2">
-        <button type="button" onClick={() => step(-1)} aria-label={view === 'days' ? 'Previous month' : 'Previous year'} className="icon-btn">
+        <button type="button" onClick={() => step(-1)} aria-label={{ days: 'Previous month', months: 'Previous year', years: 'Earlier years' }[view]} className="icon-btn">
           <ChevronLeft size={19} aria-hidden="true" />
         </button>
         <button
           type="button"
-          onClick={() => show(view === 'days' ? 'months' : 'days')}
-          aria-expanded={view === 'months'}
-          aria-label={view === 'days' ? `${format(active, 'MMMM yyyy')}, choose another month` : `${format(active, 'yyyy')}, back to days`}
+          onClick={() => show(NEXT_VIEW[view])}
+          aria-expanded={view !== 'days'}
+          aria-label={view === 'days' ? `${format(active, 'MMMM yyyy')}, choose another month` : view === 'months' ? `${format(active, 'yyyy')}, choose another year` : `${yearsLabel}, back to months`}
           className="min-h-[44px] px-3 rounded-full flex items-center gap-1.5 text-base font-bold text-fg hover:bg-muted transition-colors"
         >
-          <span aria-live="polite">{format(active, view === 'days' ? 'MMMM yyyy' : 'yyyy')}</span>
-          <ChevronDown size={16} aria-hidden="true" className={`text-fg-muted transition-transform ${view === 'months' ? 'rotate-180' : ''}`} />
+          <span aria-live="polite">{view === 'years' ? yearsLabel : format(active, view === 'days' ? 'MMMM yyyy' : 'yyyy')}</span>
+          <ChevronDown size={16} aria-hidden="true" className={`text-fg-muted transition-transform ${view === 'years' ? 'rotate-180' : ''}`} />
         </button>
-        <button type="button" onClick={() => step(1)} aria-label={view === 'days' ? 'Next month' : 'Next year'} className="icon-btn">
+        <button type="button" onClick={() => step(1)} aria-label={{ days: 'Next month', months: 'Next year', years: 'Later years' }[view]} className="icon-btn">
           <ChevronRight size={19} aria-hidden="true" />
         </button>
       </div>
@@ -135,6 +144,28 @@ const Calendar: React.FC<CalendarProps> = ({ label, value, canClear, anchor, onP
               })}
             </div>
           ))}
+        </div>
+      ) : view === 'years' ? (
+        <div className="grid grid-cols-3 gap-2 py-2">
+          {Array.from({ length: YEARS_SHOWN }, (_, i) => firstYear + i).map((year) => {
+            const isActive = active.getFullYear() === year;
+            return (
+              <button
+                key={year}
+                type="button"
+                data-active={isActive}
+                tabIndex={isActive ? 0 : -1}
+                aria-pressed={isActive}
+                onClick={() => {
+                  setActive(addYears(active, year - active.getFullYear()));
+                  show('months');
+                }}
+                className={`h-14 rounded-xl text-sm font-semibold transition-colors ${isActive ? 'bg-accent text-white' : 'text-fg hover:bg-muted'}`}
+              >
+                {year}
+              </button>
+            );
+          })}
         </div>
       ) : (
         <div className="grid grid-cols-3 gap-2 py-2">

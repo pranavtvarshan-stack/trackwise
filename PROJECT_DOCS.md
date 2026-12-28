@@ -136,7 +136,7 @@ c:\Users\kitch\OneDrive\Documents\Expense Tracker\
     │   ├── layout/                   # Header (sync status, menus), Navbar (icon rail and bottom bar), Brand
     │   ├── lock/                     # AppLockGate, LockScreen, AppLockSection (settings)
     │   ├── legal/                    # LegalPage (/privacy and /terms), LegalLinks
-    │   ├── modals/                   # Transaction, Recurring, Budget, Export, CsvImport, CsvPreviewTable, QuickEntryBox,
+    │   ├── modals/                   # Transaction, Recurring, Budget, Export, CsvImport, CsvPreviewTable, QuickEntryTab,
     │   │                             #   ShareFields, MonthlySummarySheet
     │   ├── recurring/                # RecurringManager, CatchUpDialog, SkipDialog
     │   ├── settings/                 # SettingsView, RulesManager, DisconnectSection
@@ -151,6 +151,7 @@ c:\Users\kitch\OneDrive\Documents\Expense Tracker\
     │
     ├── services/
     │   ├── disconnect.ts             # Revoke Google access and erase local data
+    │   ├── tokenRefresh.ts           # Whether a failed token renewal needs a new sign-in
     │   ├── googleSheetsService.ts    # Pull, merge and push cycle
     │   └── sheets/
     │       ├── googleApi.ts          # Authenticated requests and error handling
@@ -252,7 +253,7 @@ flowchart TD
    - `/api/auth/exchange` exchanges the code with Google's token endpoint (`https://oauth2.googleapis.com/token`) using server-side `GOOGLE_CLIENT_SECRET`.
    - The returned `refresh_token` is saved in an **`HttpOnly; Secure; SameSite=Lax; Path=/api/auth`** cookie (max-age 180 days) rather than being exposed to browser JavaScript.
    - Each account has its own cookie, `trackwise_refresh_token_<Google user ID>`. The browser says which account it wants. A cookie without an ID, from before there were several accounts, is moved to the right name the first time it is used, after checking with Google whose it is.
-   - The ephemeral `access_token` is returned to the client and silently refreshed via `/api/auth/refresh` whenever `Date.now() >= expiresAt - 60000`, removing hourly reconnect banners entirely.
+   - The ephemeral `access_token` is returned to the client and silently refreshed via `/api/auth/refresh` whenever `Date.now() >= expiresAt - 60000`, removing hourly reconnect banners entirely. Only a clear "not signed in" from the server asks the user to reconnect. If the server or the connection fails, the session is kept, the pill says `Not synced`, and the app tries again after a minute (`tokenRefresh.ts`).
 
 3. **Native iOS 16.4+ & Android PWA Authentication Architecture**:
    - Modern iOS (iOS 16.4+) and Android standalone Home Screen PWAs execute top-level redirects (`window.location.assign`) seamlessly inside native in-app authentication sheets.
@@ -320,6 +321,7 @@ Runs on every load and only touches records without an account, so it is safe to
 | `trackwise_last_sync` | Time of the last completed sync |
 | `trackwise_custom_google_client_id` | Legacy fallback client ID |
 | `trackwise_adopt_guest` | Set when an offline user signs in, so their offline data moves into the account |
+| `trackwise_add_tab` | The tab the Add form opens on: `quick` or `manual` |
 | `trackwise_app_lock` | App lock: salted PIN hash, when to lock, and the fingerprint credential ID |
 | `trackwise_app_lock_tries` | Wrong PINs in a row, and when the next may be tried |
 | `trackwise_last_backup_<namespace>`, `trackwise_backup_snooze_<namespace>` | Last full backup downloaded here, and when its reminder was put off |
@@ -471,7 +473,7 @@ Older app versions ignore the three tabs. They skip recurring transfers, and goa
   - **Add tag** keeps existing tags and skips entries that already have the tag.
   - **Delete** asks first, then offers **Undo** for 10 seconds, also on other pages. Undo restores entries as a newer version, so it works even after the deletion has synced.
 - **Add Form**: Tags, notes, the receipt, borrowed money, goals and sharing with others are under **More details**. It opens by itself when any of them is filled in, and lists them when it is closed.
-- **Quick Entry**: Reads short text (`250 lunch gpay`) or a pasted bank message on the device, and fills in the form for the user to check.
+- **Quick and Manual**: A new entry can be added in two tabs, and the form opens on the one used last. **Quick** (`QuickEntryTab`) reads short text (`250 lunch gpay`) or a pasted bank message on the device, shows what it understood, and saves it. If something is missing it opens Manual at that field. A message about an OTP, or a payment that failed or has not happened, must be checked in Manual first. If no category matches, the user has to choose one. Clearing the text also clears the main fields in Manual.
 - **Copy and edit, and Repeat today**: Open a filled-in copy, or save one with today's date.
 - **Splits and Shares**: An expense can be split across categories, and parts of it can be owed by others. Balances use the full amount. Income, spending and budgets use only the user's own share. A payback changes the balance but is not income.
 - **Older Payment Methods**: Payment methods no longer listed in Settings appear in the filter as "older entries".
@@ -483,7 +485,7 @@ Older app versions ignore the three tabs. They skip recurring transfers, and goa
 - **Dynamic Progress Meters**: Color-coded utilization bars (`< 70%` Emerald, `70%–90%` Amber, `> 90%` Rose).
 - **Month Selector**: Shows spending in earlier months against today's limits. Past limits are not stored.
 - **Overall Cap**: An optional limit on all spending, separate from category budgets.
-- **Safe to Spend Today**: What is left of the cap, or of all category budgets if there is no cap, divided by the days left including today. Never below 0.
+- **Safe to Spend Today**: What is left of the cap, or of all category budgets if there is no cap, divided by the days left including today. Never below 0. For a past month, Home shows the average spent per day instead, as budgets are about the current month.
 - **Threshold Alerts**: Visual warning badges when spending approaches or passes a limit.
 
 ### 6.4 Recurring Bills & Subscriptions (`src/components/recurring/RecurringManager.tsx` & `RecurringModal.tsx`)
@@ -505,7 +507,7 @@ Older app versions ignore the three tabs. They skip recurring transfers, and goa
 - **Deleting a goal** turns its money into regular savings, either where it is or moved to another account.
 
 #### Dates (`common/DateField.tsx`)
-Every date field uses the app's own calendar, because the browser's cannot be styled or kept inside the screen. It opens under the field on a computer and at the bottom of the screen on a phone, and works with the arrow keys, Page Up/Down, Enter and Escape.
+Every date field uses the app's own calendar, because the browser's cannot be styled or kept inside the screen. It opens under the field on a computer and at the bottom of the screen on a phone, and works with the arrow keys, Page Up/Down, Enter and Escape. The title above the days opens the months, and then the years, 12 at a time.
 
 #### Not enough money (`utils/funds.ts`, `common/FundsGate.tsx`)
 - **Refused**: anything that takes a bank, cash or wallet account below zero, or a card over its limit. This covers transactions, transfers, goals, bills, repayments, and moving or deleting entries. Deleting checks only for accounts below zero. A change that does not make an account worse is always allowed.
@@ -535,7 +537,7 @@ Borrowing is an income entry with `loan` set to the person's name, and repaying 
 - **Hide Amounts**: The eye button shows `₹••••` in place of amounts. Exports, and amounts being typed or imported, are not masked.
 - **Lock**: The lock button locks the app at once, or sets up the app lock if it is off. On phones it takes the place of the theme button, which is also in Settings.
 - **Navigation**: From 1024 px wide, a floating icon rail lists every page. Below that, a bottom bar holds Home, Ledger, the add button, Budgets and More. **More** opens Accounts, Goals, Subscriptions & Bills, Analytics & Insights, and Settings.
-- **Global Shortcuts**: Keyboard shortcuts (`N` or `Ctrl/Cmd+K`) open the Add Transaction modal from anywhere.
+- **Global Shortcuts**: Keyboard shortcuts (`N` or `Ctrl/Cmd+K`) open the Add Transaction modal from anywhere. They do nothing while a form is open. "Add Transaction" on the installed app's icon (`/?action=add`) opens the same form.
 
 ### 6.7 Data Portability & Settings (`src/components/settings/SettingsView.tsx`, `CsvImportModal.tsx`, `ExportModal.tsx`)
 - **Export**: `.csv` by period, account and type, a one-page monthly summary to print or save as PDF, and a full `.json` backup.
@@ -746,7 +748,7 @@ Structured for zero-configuration continuous deployment on [Vercel](https://verc
 
 ### 8.3 Status Check: December 29, 2026
 - `npm run build` (TypeScript check and Vite build) passes.
-- `npm test` passes: 367 tests covering when bills end, periods, the app lock, backup reminders, Sheet size, sign-in sessions, account switching, balances, budgets, splits, goals, funds warnings, bill forecasts, cards, recurring items, quick entry, calendar and summary exports, currencies, transfers, migration, payment method rules, bulk actions and undo, crash backups, CSV import, Sheet reading and writing, merging, and full sync cycles against a fake Google API.
+- `npm test` passes: 376 tests covering when bills end, periods, the app lock, backup reminders, Sheet size, sign-in sessions, account switching, balances, budgets, splits, goals, funds warnings, bill forecasts, cards, recurring items, quick entry, calendar and summary exports, currencies, transfers, migration, payment method rules, bulk actions and undo, crash backups, CSV import, Sheet reading and writing, merging, and full sync cycles against a fake Google API.
 - The main flows were also checked in Microsoft Edge with a simulated Google backend. Sign-in, sync, Drive uploads and token revocation have **not** been tested against real Google services.
 - Offline launch, updating to a new release, bulk move and crash recovery were checked in Microsoft Edge on Windows, not on a phone.
 

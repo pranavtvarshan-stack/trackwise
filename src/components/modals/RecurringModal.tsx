@@ -5,6 +5,7 @@ import { useExpense } from '../../context/ExpenseContext';
 import { optionDot } from '../common/optionDot';
 import { PaymentMethod, RecurringTransaction, TransactionType } from '../../types';
 import { AccountSelect } from '../common/AccountSelect';
+import { useEscape } from '../common/useEscape';
 import { FIELD_CLASS, LABEL_CLASS } from '../common/formStyles';
 import { MethodAccountFields } from '../common/MethodAccountFields';
 import { alignPaymentMethod, defaultPaymentMethodFor, isCashMethod, methodFitsAccount } from '../../utils/accounts';
@@ -42,6 +43,7 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
   const [paymentsLeft, setPaymentsLeft] = useState('');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
+  useEscape(onClose, isOpen);
 
   const availableCategories = categories.filter(
     (c) => c.type === 'both' || c.type === type
@@ -304,7 +306,7 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
             </div>
             )}
 
-            <div>
+            <div className={type === 'transfer' ? 'col-span-2' : ''}>
               <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
                 Next Due Date *
               </label>

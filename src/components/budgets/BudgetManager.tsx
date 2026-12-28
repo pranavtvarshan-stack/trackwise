@@ -282,6 +282,7 @@ export const BudgetManager: React.FC = () => {
                       onClick={() => handleEdit(item)}
                       className="icon-btn hover:text-accent-text"
                       title="Edit Budget"
+                      aria-label={`Edit budget for ${cat?.name || 'this category'}`}
                     >
                       <Edit3 size={15} />
                     </button>
@@ -289,6 +290,7 @@ export const BudgetManager: React.FC = () => {
                       onClick={() => handleDelete(item.id, cat?.name || 'this category')}
                       className="icon-btn hover:text-expense-text"
                       title="Delete Budget"
+                      aria-label={`Delete budget for ${cat?.name || 'this category'}`}
                     >
                       <Trash2 size={15} />
                     </button>

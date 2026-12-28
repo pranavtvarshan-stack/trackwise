@@ -12,7 +12,6 @@ import {
   Sparkles,
   Check,
   Edit2,
-  X,
   Sun,
   Moon,
   Laptop,
@@ -31,6 +30,7 @@ import { FIELD_CLASS, LABEL_CLASS } from '../common/formStyles';
 import { Category, PaymentMethodItem } from '../../types';
 import { AccountAvatar } from '../common/AccountAvatar';
 import { CategoryIcon } from '../common/CategoryIcon';
+import { Dialog } from '../common/Dialog';
 import { IconPicker } from '../common/IconPicker';
 import { CATEGORY_ICON_NAMES, PAYMENT_METHOD_ICON_NAMES } from '../common/iconRegistry';
 import { useConfirm } from '../common/useConfirm';
@@ -464,6 +464,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
                     onClick={() => setEditingCategory(cat)}
                     className="icon-btn hover:text-accent-text"
                     title="Edit category"
+                    aria-label={`Edit category ${cat.name}`}
                   >
                     <Edit2 size={13} />
                   </button>
@@ -471,6 +472,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
                     onClick={() => handleDeleteCategory(cat)}
                     className="icon-btn hover:text-expense-text"
                     title="Delete category"
+                    aria-label={`Delete category ${cat.name}`}
                   >
                     <Trash2 size={13} />
                   </button>
@@ -547,6 +549,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
                     onClick={() => setEditingPm(pm)}
                     className="icon-btn hover:text-accent-text"
                     title="Edit payment method"
+                    aria-label={`Edit payment method ${pm.label}`}
                   >
                     <Edit2 size={13} />
                   </button>
@@ -554,6 +557,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
                     onClick={() => handleDeletePaymentMethod(pm)}
                     className="icon-btn hover:text-expense-text"
                     title="Delete payment method"
+                    aria-label={`Delete payment method ${pm.label}`}
                   >
                     <Trash2 size={13} />
                   </button>
@@ -566,133 +570,117 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
 
       {/* Edit Category Modal */}
       {editingCategory && (
-        <div className="!m-0 fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 animate-scrim">
-          <div className="animate-sheet bg-surface rounded-t-3xl sm:rounded-2xl border border-line shadow-overlay max-w-sm w-full max-h-[92dvh] overflow-y-auto p-5 sm:p-6 space-y-4 pb-safe sm:pb-6">
-            <div className="flex items-center justify-between border-b border-line pb-3">
-              <h3 className="text-base font-semibold text-fg">Edit Category</h3>
-              <button onClick={() => setEditingCategory(null)} aria-label="Close" className="icon-btn -mr-2">
-                <X size={18} />
+        <Dialog title="Edit Category" onClose={() => setEditingCategory(null)}>
+          <form onSubmit={handleUpdateCategory} className="space-y-3">
+            <div>
+              <label className="block text-xs font-semibold text-fg-muted mb-1">Name</label>
+              <input
+                type="text"
+                value={editingCategory.name}
+                onChange={(e) => setEditingCategory({ ...editingCategory, name: e.target.value })}
+                className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
+                required
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-fg-muted mb-1">Type</label>
+              <select
+                value={editingCategory.type}
+                onChange={(e) => setEditingCategory({ ...editingCategory, type: e.target.value as Category['type'] })}
+                className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
+              >
+                <option value="expense">Expense (-)</option>
+                <option value="income">Income (+)</option>
+                <option value="both">Both</option>
+              </select>
+            </div>
+
+            <IconPicker
+              label="Icon"
+              icons={CATEGORY_ICON_NAMES}
+              value={editingCategory.icon}
+              onChange={(icon) => setEditingCategory({ ...editingCategory, icon })}
+              color={editingCategory.color}
+            />
+
+            <div>
+              <label className="block text-xs font-semibold text-fg-muted mb-1.5">Color</label>
+              <div className="flex flex-wrap gap-2">
+                {PRESET_COLORS.map((col) => (
+                  <button
+                    type="button"
+                    key={col}
+                    onClick={() => setEditingCategory({ ...editingCategory, color: col })}
+                    aria-label={`Colour ${col}`}
+                    aria-pressed={editingCategory.color === col}
+                    className={`w-8 h-8 rounded-full ${
+                      editingCategory.color === col ? 'ring-2 ring-offset-2 ring-offset-surface ring-accent-vivid': ''
+                    }`}
+                    style={{ backgroundColor: col }}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <div className="pt-2 flex justify-end gap-2 border-t border-line">
+              <button
+                type="button"
+                onClick={() => setEditingCategory(null)}
+                className="btn text-fg-muted hover:text-fg hover:bg-muted"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="btn btn-primary"
+              >
+                Save Changes
               </button>
             </div>
-            <form onSubmit={handleUpdateCategory} className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-fg-muted mb-1">Name</label>
-                <input
-                  type="text"
-                  value={editingCategory.name}
-                  onChange={(e) => setEditingCategory({ ...editingCategory, name: e.target.value })}
-                  className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-fg-muted mb-1">Type</label>
-                <select
-                  value={editingCategory.type}
-                  onChange={(e) => setEditingCategory({ ...editingCategory, type: e.target.value as Category['type'] })}
-                  className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
-                >
-                  <option value="expense">Expense (-)</option>
-                  <option value="income">Income (+)</option>
-                  <option value="both">Both</option>
-                </select>
-              </div>
-
-              <IconPicker
-                label="Icon"
-                icons={CATEGORY_ICON_NAMES}
-                value={editingCategory.icon}
-                onChange={(icon) => setEditingCategory({ ...editingCategory, icon })}
-                color={editingCategory.color}
-              />
-
-              <div>
-                <label className="block text-xs font-semibold text-fg-muted mb-1.5">Color</label>
-                <div className="flex flex-wrap gap-2">
-                  {PRESET_COLORS.map((col) => (
-                    <button
-                      type="button"
-                      key={col}
-                      onClick={() => setEditingCategory({ ...editingCategory, color: col })}
-                      aria-label={`Colour ${col}`}
-                      aria-pressed={editingCategory.color === col}
-                      className={`w-8 h-8 rounded-full ${
-                        editingCategory.color === col ? 'ring-2 ring-offset-2 ring-offset-surface ring-accent-vivid': ''
-                      }`}
-                      style={{ backgroundColor: col }}
-                    />
-                  ))}
-                </div>
-              </div>
-
-              <div className="pt-2 flex justify-end gap-2 border-t border-line">
-                <button
-                  type="button"
-                  onClick={() => setEditingCategory(null)}
-                  className="btn text-fg-muted hover:text-fg hover:bg-muted"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                >
-                  Save Changes
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+          </form>
+        </Dialog>
       )}
 
       {/* Edit Payment Method Modal */}
       {editingPm && (
-        <div className="!m-0 fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 animate-scrim">
-          <div className="animate-sheet bg-surface rounded-t-3xl sm:rounded-2xl border border-line shadow-overlay max-w-sm w-full max-h-[92dvh] overflow-y-auto p-5 sm:p-6 space-y-4 pb-safe sm:pb-6">
-            <div className="flex items-center justify-between border-b border-line pb-3">
-              <h3 className="text-base font-semibold text-fg">Edit Payment Method</h3>
-              <button onClick={() => setEditingPm(null)} aria-label="Close" className="icon-btn -mr-2">
-                <X size={18} />
+        <Dialog title="Edit Payment Method" onClose={() => setEditingPm(null)}>
+          <form onSubmit={handleUpdatePaymentMethod} className="space-y-3">
+            <div>
+              <label className="block text-xs font-semibold text-fg-muted mb-1">Label</label>
+              <input
+                type="text"
+                value={editingPm.label}
+                onChange={(e) => setEditingPm({ ...editingPm, label: e.target.value })}
+                className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
+                required
+              />
+            </div>
+
+            <IconPicker
+              label="Icon"
+              icons={PAYMENT_METHOD_ICON_NAMES}
+              value={editingPm.icon}
+              onChange={(icon) => setEditingPm({ ...editingPm, icon })}
+            />
+
+            <div className="pt-2 flex justify-end gap-2 border-t border-line">
+              <button
+                type="button"
+                onClick={() => setEditingPm(null)}
+                className="btn text-fg-muted hover:text-fg hover:bg-muted"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="btn btn-primary"
+              >
+                Save Changes
               </button>
             </div>
-            <form onSubmit={handleUpdatePaymentMethod} className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-fg-muted mb-1">Label</label>
-                <input
-                  type="text"
-                  value={editingPm.label}
-                  onChange={(e) => setEditingPm({ ...editingPm, label: e.target.value })}
-                  className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
-                  required
-                />
-              </div>
-
-              <IconPicker
-                label="Icon"
-                icons={PAYMENT_METHOD_ICON_NAMES}
-                value={editingPm.icon}
-                onChange={(icon) => setEditingPm({ ...editingPm, icon })}
-              />
-
-              <div className="pt-2 flex justify-end gap-2 border-t border-line">
-                <button
-                  type="button"
-                  onClick={() => setEditingPm(null)}
-                  className="btn text-fg-muted hover:text-fg hover:bg-muted"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                >
-                  Save Changes
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+          </form>
+        </Dialog>
       )}
 
       {/* 5. Google Sheets Cloud Backup */}

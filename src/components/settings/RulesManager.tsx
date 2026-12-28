@@ -17,7 +17,7 @@ export const RulesManager: React.FC = () => {
         <div>
           <h3 className="text-base font-semibold text-fg">Category Rules</h3>
           <p className="text-xs text-fg-subtle">
-            Choose categories automatically when you import a statement. Common names such as Swiggy, Uber and Netflix
+            Choose categories automatically when you import a statement or use Quick entry. Common names such as Swiggy, Uber and Netflix
             already work.
           </p>
         </div>

@@ -11,12 +11,14 @@ interface SpendHeroProps {
   count: number;
   /** The current month against the overall cap or all category budgets. Null when there are none. */
   budget: { limit: number; spent: number; isCap: boolean } | null;
+  /** For a month that is over: how many days it had. The budget is about this month, so it is left out. */
+  pastDays?: number;
   isExpanded: boolean;
   onToggle: () => void;
 }
 
 /** The first thing on the dashboard: what was spent, and how much of the budget is left. */
-export const SpendHero: React.FC<SpendHeroProps> = ({ periodLabel, spent, count, budget, isExpanded, onToggle }) => {
+export const SpendHero: React.FC<SpendHeroProps> = ({ periodLabel, spent, count, budget, pastDays, isExpanded, onToggle }) => {
   const { settings } = useExpense();
   const money = (value: number, decimals = false) => formatCurrency(value, settings.currency, decimals);
   const remaining = budget ? budget.limit - budget.spent : 0;
@@ -54,7 +56,11 @@ export const SpendHero: React.FC<SpendHeroProps> = ({ periodLabel, spent, count,
       </span>
 
       <span className="relative block w-full">
-        {budget ? (
+        {pastDays ? (
+          <span className="block text-sm text-hero-muted">
+            <span className="text-lg font-bold text-hero-gold">{money(spent / pastDays)}</span> a day on average
+          </span>
+        ) : budget ? (
           <>
             <span className="block mb-1 text-xs font-medium text-hero-muted">
               {budget.isCap ? "This month's cap" : "This month's budgets"}, all accounts

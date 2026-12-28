@@ -20,7 +20,7 @@ import { computeAccountActivity } from '../../utils/accounts';
 import { categoryShares, inCategory, spendByCategory } from '../../utils/shares';
 import { monthBudget, monthSpending } from '../../utils/budgets';
 import { goalFlow } from '../../utils/goals';
-import { periodLabel } from '../../utils/period';
+import { monthEnd, monthOfPeriod, periodLabel } from '../../utils/period';
 import { TransactionDraft } from '../../utils/duplicate';
 import { CardBillAlerts } from '../common/CardBillAlerts';
 import { BackupReminder } from '../common/BackupReminder';
@@ -68,6 +68,8 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
     reserved
   } = useExpense();
   const display = useTransactionDisplay();
+  const today = format(new Date(), 'yyyy-MM-dd');
+  const month = monthOfPeriod(filters, today);
   const balance = filters.accountId === 'all' ? totalBalance : accountBalances.get(filters.accountId) ?? 0;
 
   // Only for all accounts, because one account's income and spending say little about its savings
@@ -219,10 +221,11 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
       {/* Spending first, then the other figures. Each block opens its details. */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <SpendHero
-          periodLabel={periodLabel(filters, format(new Date(), 'yyyy-MM-dd'))}
+          periodLabel={periodLabel(filters, today)}
           spent={totalExpenses}
           count={expenseTransactions.length}
           budget={budgetTotals}
+          pastDays={month && month < today.slice(0, 7) ? Number(monthEnd(month).slice(8)) : undefined}
           isExpanded={expandedCard === 'expense'}
           onToggle={() => setExpandedCard((prev) => (prev === 'expense' ? null : 'expense'))}
         />
@@ -628,7 +631,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
             <div className="flex items-center justify-between mb-4">
               <div>
                 <h3 className="text-base font-semibold text-fg tracking-tight">Budget Progress</h3>
-                <p className="text-xs text-fg-subtle font-medium">Monthly limits across all accounts</p>
+                <p className="text-xs text-fg-subtle font-medium">This month, across all accounts</p>
               </div>
               <button
                 onClick={() => onNavigateToTab('budgets')}

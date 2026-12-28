@@ -6,7 +6,6 @@ import {
   Bell, 
   Eye,
   EyeOff,
-  Zap,
   Sun,
   Moon,
   RefreshCw,
@@ -30,13 +29,12 @@ import { isLive } from '../../utils/recurring';
 interface HeaderProps {
   title: string;
   onOpenAddModal: () => void;
-  onOpenQuickEntry: () => void;
   onNavigateToTab: (tab: string) => void;
   onOpenCsvModal: () => void;
   onManualSync: () => Promise<boolean>;
 }
 
-export const Header: React.FC<HeaderProps> = ({ title, onOpenAddModal, onOpenQuickEntry, onNavigateToTab, onOpenCsvModal, onManualSync }) => {
+export const Header: React.FC<HeaderProps> = ({ title, onOpenAddModal, onNavigateToTab, onOpenCsvModal, onManualSync }) => {
   const { 
     recurring, 
     exportJSON, 
@@ -322,17 +320,6 @@ export const Header: React.FC<HeaderProps> = ({ title, onOpenAddModal, onOpenQui
                 className="hidden"
               />
             </div>
-
-            {/* Phones reach the same box through the add button */}
-            <button
-              onClick={onOpenQuickEntry}
-              className="btn btn-secondary hidden lg:inline-flex px-3 xl:px-4"
-              aria-label="Quick entry"
-              title="Type a few words or paste a bank message"
-            >
-              <Zap size={16} aria-hidden="true" />
-              <span className="hidden xl:inline">Quick entry</span>
-            </button>
 
             {/* Quick Add Button */}
             <button

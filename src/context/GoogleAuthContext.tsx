@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { GoogleUser, GoogleSyncInfo, SyncDataset, SyncResult } from '../types';
 import {
   fetchGoogleUserInfo,
@@ -25,6 +25,7 @@ import {
   saveAccount,
   SavedAccount,
 } from '../services/savedAccounts';
+import { readRefresh, TokenResult } from '../services/tokenRefresh';
 import { ADOPT_GUEST_KEY } from '../utils/idbStorage';
 
 const SYNC_LOCK_NAME = 'trackwise_sheets_sync';
@@ -231,7 +232,6 @@ interface GoogleAuthContextType {
   continueOffline: () => void;
   setCustomClientId: (id: string) => void;
   reconnectSync: () => void;
-  getValidAccessToken: () => Promise<string | null>;
   performSync: (data: SyncDataset, currencySymbol: string) => Promise<SyncResult>;
   dismissSyncNotice: () => void;
 }
@@ -294,39 +294,51 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     };
   });
 
-  // Always-fresh token accessor: calls /api/auth/refresh silently whenever expiring within 60 seconds
-  const getValidAccessToken = useCallback(async (): Promise<string | null> => {
-    if (accessToken && tokenExpiresAt && Date.now() < tokenExpiresAt - 60000) {
-      return accessToken;
-    }
+  /** Google has ended this session, so only signing in again helps. An old token alone does not mean that. */
+  const [isTokenExpired, setIsTokenExpired] = useState(false);
+  const refreshInFlight = useRef<Promise<TokenResult> | null>(null);
 
-    try {
-      const res = await fetch('/api/auth/refresh', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ account: user?.id }),
-      });
-      if (res.ok) {
-        const data = await res.json();
+  const storeToken = useCallback((token: string, expiresIn?: number) => {
+    const expiresAt = Date.now() + (expiresIn || 3600) * 1000;
+    setAccessToken(token);
+    setTokenExpiresAt(expiresAt);
+    setIsTokenExpired(false);
+    localStorage.setItem(AUTH_STORAGE_KEYS.TOKEN, token);
+    localStorage.setItem(AUTH_STORAGE_KEYS.EXPIRES_AT, expiresAt.toString());
+  }, []);
+
+  /** Gets a new token from the session cookie. Calls made at the same time share one request. */
+  const refreshToken = useCallback((): Promise<TokenResult> => {
+    const request = async (): Promise<TokenResult> => {
+      try {
+        const res = await fetch('/api/auth/refresh', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ account: user?.id }),
+        });
         // Another tab has switched accounts: this token must not be used for the new one.
-        if (user && activeAccountId() !== user.id) return null;
-        if (data.access_token) {
-          const freshToken = data.access_token;
-          const expiresAt = Date.now() + (data.expires_in || 3600) * 1000;
-          setAccessToken(freshToken);
-          setTokenExpiresAt(expiresAt);
-          localStorage.setItem(AUTH_STORAGE_KEYS.TOKEN, freshToken);
-          localStorage.setItem(AUTH_STORAGE_KEYS.EXPIRES_AT, expiresAt.toString());
-          return freshToken;
-        }
+        if (activeAccountId() !== (user?.id ?? null)) return { token: null, reason: 'other-account' };
+        const outcome = readRefresh(res.status, await res.json().catch(() => null));
+        if (outcome.token) storeToken(outcome.token, outcome.expiresIn);
+        else if (outcome.reason === 'signed-out') setIsTokenExpired(user !== null);
+        return outcome;
+      } catch (e) {
+        console.warn('[TrackWise Auth] Silent token refresh attempt failed:', e);
+        return { token: null, reason: 'unreachable' };
       }
-    } catch (e) {
-      console.warn('[TrackWise Auth] Silent token refresh attempt failed:', e);
-    }
+    };
+    refreshInFlight.current ??= request().finally(() => {
+      refreshInFlight.current = null;
+    });
+    return refreshInFlight.current;
+  }, [user, storeToken]);
 
-    return accessToken;
-  }, [accessToken, tokenExpiresAt, user]);
+  // Always-fresh token accessor: refreshes silently whenever expiring within 60 seconds
+  const getValidAccessToken = useCallback(async (): Promise<TokenResult> => {
+    if (accessToken && tokenExpiresAt && Date.now() < tokenExpiresAt - 60000) return { token: accessToken };
+    return refreshToken();
+  }, [accessToken, tokenExpiresAt, refreshToken]);
 
   // Shared authorization code processing function with exact redirect_uri and PKCE verifier
   const processAuthCode = useCallback(
@@ -378,10 +390,7 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           return;
         }
 
-        setAccessToken(freshToken);
-        setTokenExpiresAt(expiresAt);
-        localStorage.setItem(AUTH_STORAGE_KEYS.TOKEN, freshToken);
-        localStorage.setItem(AUTH_STORAGE_KEYS.EXPIRES_AT, expiresAt.toString());
+        storeToken(freshToken, expiresIn);
         setIsOfflineMode(false);
         localStorage.setItem(AUTH_STORAGE_KEYS.OFFLINE_MODE, 'false');
 
@@ -409,7 +418,7 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         setAuthError(err.message || 'Failed to complete Google Sign-In exchange.');
       }
     },
-    []
+    [storeToken]
   );
 
   // Single-use execution of initial redirect result (StrictMode-safe guard)
@@ -446,39 +455,19 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (accessToken && tokenExpiresAt && Date.now() < tokenExpiresAt - 60000) {
         return;
       }
+      const { token } = await refreshToken();
+      if (!token || user || !mounted) return;
       try {
-        const res = await fetch('/api/auth/refresh', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-          body: JSON.stringify({ account: user?.id }),
-        });
-        if (res.ok && mounted) {
-          const data = await res.json();
-          if (activeAccountId() !== (user?.id ?? null)) return;
-          if (data.access_token) {
-            const freshToken = data.access_token;
-            const expiresAt = Date.now() + (data.expires_in || 3600) * 1000;
-            setAccessToken(freshToken);
-            setTokenExpiresAt(expiresAt);
-            localStorage.setItem(AUTH_STORAGE_KEYS.TOKEN, freshToken);
-            localStorage.setItem(AUTH_STORAGE_KEYS.EXPIRES_AT, expiresAt.toString());
-
-            if (!user) {
-              const profile = await fetchGoogleUserInfo(freshToken);
-              if (mounted) {
-                setUser(profile);
-                localStorage.setItem(AUTH_STORAGE_KEYS.USER, JSON.stringify(profile));
-                rememberActiveAccount();
-                setAccounts(readAccounts());
-                setIsOfflineMode(false);
-                localStorage.setItem(AUTH_STORAGE_KEYS.OFFLINE_MODE, 'false');
-              }
-            }
-          }
-        }
-      } catch {
-        // Silently ignore if no refresh cookie exists yet
+        const profile = await fetchGoogleUserInfo(token);
+        if (!mounted) return;
+        setUser(profile);
+        localStorage.setItem(AUTH_STORAGE_KEYS.USER, JSON.stringify(profile));
+        rememberActiveAccount();
+        setAccounts(readAccounts());
+        setIsOfflineMode(false);
+        localStorage.setItem(AUTH_STORAGE_KEYS.OFFLINE_MODE, 'false');
+      } catch (e) {
+        console.warn('[TrackWise Auth] Could not restore the session:', e);
       }
     };
 
@@ -497,10 +486,6 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
   }, [user]);
-
-  const isTokenExpired = Boolean(
-    accessToken && tokenExpiresAt && Date.now() > tokenExpiresAt - 60000
-  );
 
   const clearAuthError = useCallback(() => {
     setAuthError(null);
@@ -624,6 +609,7 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setUser(null);
     setAccessToken(null);
     setTokenExpiresAt(null);
+    setIsTokenExpired(false);
     setIsOfflineMode(false);
     setAuthError(null);
     localStorage.removeItem(AUTH_STORAGE_KEYS.USER);
@@ -671,11 +657,19 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const isStillOpen = () => activeAccountId() === user.id;
 
       // Auto-refresh token if needed before syncing
-      const activeToken = await getValidAccessToken();
+      const { token: activeToken, reason } = await getValidAccessToken();
       if (!isStillOpen()) return { success: false };
       if (!activeToken) {
-        setSyncInfo((prev) => ({ ...prev, syncState: 'token_expired' }));
-        return { success: false };
+        const canRetry = reason === 'unreachable';
+        setSyncInfo((prev) => ({
+          ...prev,
+          syncState: canRetry ? 'error' : 'token_expired',
+          errorMessage: canRetry
+            ? 'Google could not be reached just now. Your changes are saved on this device, and TrackWise will try again in a minute.'
+            : undefined,
+          warnings: undefined,
+        }));
+        return { success: false, canRetry };
       }
 
       const openSheet = async (): Promise<string> => {
@@ -729,6 +723,7 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           if (!isStillOpen()) return { success: false };
           console.error('TrackWise Sheets Sync Error:', err);
           const isExp = err?.message === TOKEN_EXPIRED;
+          if (isExp) setTokenExpiresAt(null); // Google refused it early: the next sync gets a new one
           const message =
             err instanceof SheetStructureError
               ? `Sync is paused and nothing was changed. ${err.message}`
@@ -770,7 +765,6 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         continueOffline,
         setCustomClientId,
         reconnectSync,
-        getValidAccessToken,
         performSync,
         dismissSyncNotice,
       }}

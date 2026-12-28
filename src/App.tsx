@@ -26,6 +26,10 @@ import { Transaction } from './types';
 import { TransactionDraft } from './utils/duplicate';
 import { WifiOff, AlertTriangle, Loader2 } from 'lucide-react';
 
+/** Opened from "Add Transaction" on the installed app's icon. See public/manifest.json. */
+let isAddRequested = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('action') === 'add';
+
+const SYNC_RETRY_MS = 60_000;
 const FOCUS_SYNC_THROTTLE_MS = 15_000; // At most once every 15 seconds
 
 /** Fades out the splash screen from index.html once the first page has rendered. */
@@ -61,7 +65,6 @@ const MainApp: React.FC = () => {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isCsvModalOpen, setIsCsvModalOpen] = useState(false);
   const [transactionToEdit, setTransactionToEdit] = useState<Transaction | null>(null);
-  const [startWithQuickEntry, setStartWithQuickEntry] = useState(false);
   const [draft, setDraft] = useState<TransactionDraft | null>(null);
   const [isOffline, setIsOffline] = useState(typeof navigator !== 'undefined' ? !navigator.onLine : false);
   const [isInitialSyncDone, setIsInitialSyncDone] = useState(false);
@@ -69,6 +72,8 @@ const MainApp: React.FC = () => {
   const initialSyncAttemptedRef = useRef<string | null>(null);
   const lastSyncedFingerprintRef = useRef<string | null>(null);
   const lastFocusSyncAtRef = useRef<number>(0);
+  const retryTimerRef = useRef<number>();
+  const latestSyncRef = useRef<() => Promise<boolean>>();
 
   // Always-fresh snapshot ref so async sync triggers never use stale closures
   const latestDataRef = useRef({ dataset, currencySymbol: settings.currency.symbol });
@@ -84,6 +89,8 @@ const MainApp: React.FC = () => {
 
     const { dataset: local, currencySymbol } = latestDataRef.current;
     const result = await performSync(local, currencySymbol);
+    clearTimeout(retryTimerRef.current);
+    if (result.canRetry) retryTimerRef.current = window.setTimeout(() => latestSyncRef.current?.(), SYNC_RETRY_MS);
     if (!result.success || !result.merged || !result.namespace) return false;
 
     // Record fingerprint BEFORE applying merged state so the debounced auto-sync
@@ -92,6 +99,8 @@ const MainApp: React.FC = () => {
     if (result.changed) applySyncResult(result.merged, result.namespace);
     return true;
   }, [user, isDataReady, isTokenExpired, performSync, applySyncResult]);
+  latestSyncRef.current = runReconciledSync;
+  useEffect(() => () => clearTimeout(retryTimerRef.current), [user]);
 
   useEffect(() => {
     const handleOnline = () => setIsOffline(false);
@@ -181,12 +190,18 @@ const MainApp: React.FC = () => {
   }, [user, isTokenExpired, runReconciledSync]);
 
   /** Opens the form for a new transaction, filled in with the draft if there is one. */
-  const openAdd = (values: TransactionDraft | null = null, quickEntry = false) => {
-    setStartWithQuickEntry(quickEntry);
+  const openAdd = (values: TransactionDraft | null = null) => {
     setTransactionToEdit(null);
     setDraft(values);
     setIsAddModalOpen(true);
   };
+
+  useEffect(() => {
+    if (!isDataReady || !isAddRequested) return;
+    isAddRequested = false;
+    window.history.replaceState(null, '', window.location.pathname); // so that a reload does not open it again
+    openAdd();
+  }, [isDataReady]);
 
   // Global Keyboard Shortcuts
   useEffect(() => {
@@ -195,9 +210,11 @@ const MainApp: React.FC = () => {
       if (['INPUT', 'TEXTAREA', 'SELECT', 'OPTION'].includes(target.tagName)) return;
 
       // 'N' or Ctrl/Cmd + K opens Add Transaction
-      if (e.key === 'n' || e.key === 'N' || ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K'))) {
+      const isPlainN = (e.key === 'n' || e.key === 'N') && !e.ctrlKey && !e.metaKey && !e.altKey;
+      if (isPlainN || ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K'))) {
         e.preventDefault();
-        openAdd();
+        // Never over an open form, which would lose what is in it
+        if (!document.querySelector('[role="dialog"]')) openAdd();
       }
 
       // Escape key closes modals
@@ -299,7 +316,6 @@ const MainApp: React.FC = () => {
       <Header
         title={navLabel(activeTab)}
         onOpenAddModal={() => openAdd()}
-        onOpenQuickEntry={() => openAdd(null, true)}
         onNavigateToTab={(tab) => setActiveTab(tab)}
         onOpenCsvModal={() => setIsCsvModalOpen(true)}
         onManualSync={runReconciledSync}
@@ -361,7 +377,6 @@ const MainApp: React.FC = () => {
         onClose={handleCloseModal}
         transactionToEdit={transactionToEdit}
         draft={draft}
-        startWithQuickEntry={startWithQuickEntry}
       />
 
       {/* CSV Bank Statement Import Modal */}

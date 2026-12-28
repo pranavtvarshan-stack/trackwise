@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { X } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
 import { optionDot } from '../common/optionDot';
+import { useEscape } from '../common/useEscape';
 import { Budget } from '../../types';
 
 interface BudgetModalProps {
@@ -24,6 +25,7 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({
   const [monthlyLimit, setMonthlyLimit] = useState('');
   const [alertThreshold, setAlertThreshold] = useState('80');
   const [error, setError] = useState('');
+  useEscape(onClose, isOpen);
 
   // Only expense categories, and filter out those that already have a budget (unless editing)
   const expenseCategories = categories.filter((c) => c.type === 'expense' || c.type === 'both');

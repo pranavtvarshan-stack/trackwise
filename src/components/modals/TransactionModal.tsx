@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { DateField } from '../common/DateField';
-import { ChevronDown, X, Upload, Trash2, Tag as TagIcon } from 'lucide-react';
+import { ChevronDown, X, Zap, Upload, Trash2, Tag as TagIcon } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
 import { optionDot } from '../common/optionDot';
 import { PaymentMethod, Transaction, TransactionType } from '../../types';
@@ -20,7 +20,7 @@ import { formatCurrency, normalizePaymentMethod, roundMoney } from '../../utils/
 import { ownAmount, settlements, validSplits } from '../../utils/shares';
 import { OwedFields, OwedRow, rowTotal, SplitFields, SplitRow } from './ShareFields';
 import { QuickEntry } from '../../utils/quickEntryParser';
-import { QuickEntryBox } from './QuickEntryBox';
+import { QuickEntryTab } from './QuickEntryTab';
 import { NewTransaction, TransactionDraft } from '../../utils/duplicate';
 
 interface TransactionModalProps {
@@ -29,18 +29,22 @@ interface TransactionModalProps {
   transactionToEdit?: Transaction | null;
   /** Starting values for a new transaction. */
   draft?: TransactionDraft | null;
-  /** Puts the cursor in the quick entry box. */
-  startWithQuickEntry?: boolean;
 }
 
 const newShareId = (): string => `owed_${crypto.randomUUID?.() ?? `${Date.now()}_${Math.random().toString(36).slice(2, 9)}`}`;
+
+type AddTab = 'quick' | 'manual';
+const TAB_KEY = 'trackwise_add_tab';
+const TABS: { id: AddTab; label: string }[] = [
+  { id: 'quick', label: 'Quick' },
+  { id: 'manual', label: 'Manual' },
+];
 
 export const TransactionModal: React.FC<TransactionModalProps> = ({
   isOpen,
   onClose,
   transactionToEdit,
   draft,
-  startWithQuickEntry = false,
 }) => {
   const { categories, accounts, goals, goalFunds, transactions, defaultAccount, filters, addTransaction, updateTransaction, settings } = useExpense();
 
@@ -66,6 +70,12 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const [tags, setTags] = useState<string[]>([]);
   const [tagInput, setTagInput] = useState('');
   const [showMore, setShowMore] = useState(false);
+  const [tab, setTab] = useState<AddTab>('manual');
+  const [quickText, setQuickText] = useState('');
+  const [quickEntry, setQuickEntry] = useState<QuickEntry | null>(null);
+  /** Quick and Manual are two ways to fill in one new entry. A copy or an edit is already filled in. */
+  const hasTabs = !transactionToEdit && !draft;
+  const isQuick = hasTabs && tab === 'quick';
   const [error, setError] = useState('');
 
   // Filter categories by selected type
@@ -99,9 +109,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     setIsSplit(on);
     setError('');
     if (!on) return;
-    const other = availableCategories.find((c) => c.id !== categoryId)?.id ?? categoryId;
+    const first = categoryId || availableCategories[0]?.id || '';
+    const other = availableCategories.find((c) => c.id !== first)?.id ?? first;
     setSplitRows([
-      { categoryId, amount: '' },
+      { categoryId: first, amount: '' },
       { categoryId: other, amount: '' },
     ]);
   };
@@ -116,17 +127,21 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     [transactions, transactionToEdit]
   );
 
+  // Start with the account being viewed, if there is one
+  const startAccount = accounts.find((a) => a.id === filters.accountId && isUsableAccount(a)) ?? defaultAccount;
+
   // Fill the form only when it opens. A background sync must not reset what is being typed.
   useEffect(() => {
     if (!isOpen) return;
     setPending(null);
     setError('');
     setTagInput('');
+    setTab(localStorage.getItem(TAB_KEY) === 'quick' ? 'quick' : 'manual');
+    setQuickText('');
+    setQuickEntry(null);
     setWasCorrected(false);
     const source: TransactionDraft = transactionToEdit ?? draft ?? {};
     const nextType = source.type ?? 'expense';
-    // Start with the account being viewed, if there is one
-    const startAccount = accounts.find((a) => a.id === filters.accountId && isUsableAccount(a)) ?? defaultAccount;
     const nextAccountId = source.accountId ?? startAccount?.id ?? '';
     // The account decides the balances, so if the pair does not fit, correct the method instead
     const savedMethod = source.paymentMethod
@@ -162,13 +177,14 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
   // Set default category when type changes if current category isn't matching
   useEffect(() => {
-    if (type === 'transfer') return;
+    // Quick found no category. The user chooses it, rather than getting the first one unnoticed.
+    if (type === 'transfer' || (!categoryId && quickEntry && !quickEntry.categoryId)) return;
     if (!categoryId || !availableCategories.some((c) => c.id === categoryId)) {
       if (availableCategories.length > 0) {
         setCategoryId(availableCategories[0].id);
       }
     }
-  }, [type, availableCategories, categoryId]);
+  }, [type, availableCategories, categoryId, quickEntry]);
 
   if (!isOpen) return null;
 
@@ -187,12 +203,23 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     tags.length > 0 && `${tags.length} tag${tags.length === 1 ? '' : 's'}`,
     notes.trim() && 'Notes',
     receiptUrl && 'Receipt',
-  ].filter(Boolean);
+  ].filter((item): item is string => Boolean(item));
   const moreHint = [
     { expense: 'Split with others, ', income: 'Borrowed money, ', transfer: '' }[type],
     type === 'expense' && payingGoals.length > 0 ? 'pay from a goal, ' : '',
     type === 'transfer' ? 'Tags, notes, receipt' : 'tags, notes, receipt',
   ].join('');
+
+  const openManual = (fieldId?: string) => {
+    setTab('manual');
+    if (fieldId) requestAnimationFrame(() => document.getElementById(fieldId)?.focus());
+  };
+
+  const chooseTab = (next: AddTab) => {
+    localStorage.setItem(TAB_KEY, next);
+    setError('');
+    setTab(next);
+  };
 
   const fillFrom = (entry: QuickEntry) => {
     setError('');
@@ -237,29 +264,43 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     }
   };
 
+  /** Says what is wrong. From Quick it opens Manual, where every field can be corrected. */
+  const refuse = (problem: string, fieldId?: string) => {
+    if (isQuick) openManual(fieldId);
+    setError(problem);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isQuick && !quickEntry) {
+      setError('Type something first, like "250 lunch gpay".');
+      return;
+    }
+    if (isQuick && quickEntry?.warning) {
+      refuse(`${quickEntry.warning} Check the details before you save.`);
+      return;
+    }
     const numAmount = parseFloat(amount);
     const isTransfer = type === 'transfer';
     if (!title.trim() && !isTransfer) {
-      setError('Please provide a title or description.');
+      refuse('Please provide a title or description.', 'tx-title');
       return;
     }
     if (isNaN(numAmount) || numAmount <= 0) {
-      setError('Please enter a valid amount greater than 0.');
+      refuse('Please enter a valid amount greater than 0.', 'tx-amount');
       return;
     }
     if (!accountId) {
-      setError(isTransfer ? 'Please choose the account the money leaves.' : 'Please choose an account.');
+      refuse(isTransfer ? 'Please choose the account the money leaves.' : 'Please choose an account.');
       return;
     }
     if (isTransfer && (!transferToAccountId || (transferToAccountId === accountId && !isGoalTransfer))) {
-      setError('Please choose a different account for the money to go to.');
+      refuse('Please choose a different account for the money to go to.');
       return;
     }
     const account = accounts.find((a) => a.id === accountId);
     if (!isTransfer && (!account || !methodFitsAccount(paymentMethod, account.type))) {
-      setError(
+      refuse(
         isCashMethod(paymentMethod)
           ? 'Cash payments need a cash account. Choose one, or change the payment method.'
           : 'Online payments cannot come from a cash account. Choose a bank, card or wallet account.'
@@ -267,29 +308,34 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       return;
     }
     if (!isTransfer && !isSplit && !categoryId) {
-      setError('Please choose a category.');
+      if (isQuick) {
+        setError('Choose a category first.');
+        document.getElementById('quick-category')?.focus();
+        return;
+      }
+      refuse('Please choose a category.');
       return;
     }
     const splits = !isTransfer && isSplit ? splitRows.map((r) => ({ ...r, amount: roundMoney(parseFloat(r.amount)) })) : undefined;
     if (splits) {
       if (splits.some((s) => !(s.amount > 0) || !availableCategories.some((c) => c.id === s.categoryId))) {
-        setError('Give each part of the split a category and an amount above 0.');
+        refuse('Give each part of the split a category and an amount above 0.');
         return;
       }
       if (rowTotal(splitRows) !== roundMoney(numAmount)) {
-        setError('The split must add up to the full amount.');
+        refuse('The split must add up to the full amount.');
         return;
       }
     }
     const owed = type === 'expense' ? owedRows.map((r) => ({ id: r.id, person: r.person.trim(), amount: roundMoney(parseFloat(r.amount)) })) : [];
     if (owed.some((s) => !s.person || !(s.amount > 0))) {
       setShowMore(true);
-      setError('Give each person who owes you a name and an amount above 0.');
+      refuse('Give each person who owes you a name and an amount above 0.');
       return;
     }
     if (rowTotal(owedRows) > numAmount && owed.length > 0) {
       setShowMore(true);
-      setError('Others cannot owe you more than the full amount.');
+      refuse('Others cannot owe you more than the full amount.');
       return;
     }
 
@@ -350,6 +396,25 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           </button>
         </div>
 
+        {hasTabs && (
+          <div role="group" aria-label="How to add it" className="mx-4 sm:mx-6 mt-4 grid grid-cols-2 gap-1 p-1 rounded-full bg-muted">
+            {TABS.map(({ id, label }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => chooseTab(id)}
+                aria-pressed={tab === id}
+                className={`min-h-[40px] rounded-full flex items-center justify-center gap-1.5 text-sm font-semibold transition-colors ${
+                  tab === id ? 'bg-hero text-hero-fg' : 'text-fg-muted hover:text-fg'
+                }`}
+              >
+                {id === 'quick' && <Zap size={15} aria-hidden="true" />}
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+
         {/* The fields scroll. The buttons below stay in view. */}
         <form onSubmit={handleSubmit} className="flex-1 min-h-0 flex flex-col">
           <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-4 sm:space-y-5">
@@ -359,10 +424,41 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             </div>
           )}
 
-          {!transactionToEdit && !draft && (
-            <QuickEntryBox accountId={accountId} autoFocus={startWithQuickEntry} onParsed={fillFrom} />
+          {isQuick && (
+            <QuickEntryTab
+              text={quickText}
+              entry={quickEntry}
+              onRead={(text, entry) => {
+                setQuickText(text);
+                setQuickEntry(entry);
+                setError('');
+                // A category chosen by hand stays while the rest of the text is being typed
+                const isStillUnknown = quickEntry && !quickEntry.categoryId && entry?.type === type;
+                if (entry) fillFrom({ ...entry, categoryId: entry.categoryId || (isStillUnknown ? categoryId : undefined) });
+                // Nothing of the cleared text may stay behind in Manual
+                else if (quickEntry) {
+                  fillFrom({
+                    type: 'expense',
+                    paymentMethod: defaultPaymentMethodFor(startAccount?.type),
+                    accountId: startAccount?.id,
+                  });
+                }
+              }}
+              startAccountId={startAccount?.id ?? ''}
+              summary={{
+                type, title, categoryId, accountId, transferToAccountId, paymentMethod, date, isSplit,
+                amount: parseFloat(amount) || undefined,
+                extras: filledIn,
+              }}
+              onCategory={(id) => {
+                setCategoryId(id);
+                setError('');
+              }}
+            />
           )}
 
+          {!isQuick && (
+          <>
           {/* Type Toggle: Expense / Income / Transfer */}
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
@@ -416,6 +512,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   {settings.currency.symbol}
                 </span>
                 <input
+                  id="tx-amount"
                   type="number"
                   step="any"
                   placeholder="0.00"
@@ -444,6 +541,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               {type === 'transfer' ? 'Title (Optional)' : 'Title / Payee *'}
             </label>
             <input
+              id="tx-title"
               type="text"
               placeholder={type === 'transfer' ? 'e.g. ATM withdrawal, Card bill payment' : 'e.g. Grocery Store, Client Payment, Coffee'}
               value={title}
@@ -483,6 +581,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 onChange={(e) => setCategoryId(e.target.value)}
                 className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
               >
+                {!categoryId && <option value="">Choose a category</option>}
                 {availableCategories.map((cat) => (
                   <option key={cat.id} value={cat.id} style={optionDot(cat.color)}>
                     {cat.name}
@@ -719,6 +818,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             </div>
             </div>
           )}
+          </>
+          )}
 
           </div>
 
@@ -727,15 +828,21 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="btn text-fg-muted hover:text-fg hover:bg-muted"
+              // Three buttons do not fit on the smallest phones, and the X closes the form too
+              className={`btn text-fg-muted hover:text-fg hover:bg-muted ${isQuick && quickEntry ? 'max-[359px]:hidden' : ''}`}
             >
               Cancel
             </button>
+            {isQuick && quickEntry && !quickEntry.warning && (
+              <button type="button" onClick={() => openManual()} className="btn btn-secondary px-3 sm:px-4">
+                Edit details
+              </button>
+            )}
             <button
               type="submit"
-              className="btn btn-primary"
+              className="btn btn-primary px-3 sm:px-4"
             >
-              {transactionToEdit ? 'Save Changes' : 'Add Transaction'}
+              {transactionToEdit ? 'Save Changes' : isQuick && quickEntry?.warning ? 'Check details' : 'Add Transaction'}
             </button>
           </div>
           </div>
@@ -749,7 +856,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           onClose={() => setPending(null)}
           onChangeAccount={() => {
             setPending(null);
-            document.getElementById(type === 'transfer' ? 'tx-from' : 'tx-account')?.focus();
+            openManual(type === 'transfer' ? 'tx-from' : 'tx-account');
           }}
           card={
             pending.type === 'expense' && !pending.loan

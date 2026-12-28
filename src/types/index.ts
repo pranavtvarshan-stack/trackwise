@@ -193,6 +193,8 @@ export interface SyncDataset {
 
 export interface SyncResult {
   success: boolean;
+  /** It failed for a reason that passes, such as no connection. */
+  canRetry?: boolean;
   /** Signed-in user the result belongs to, so it is never applied to someone else's data. */
   namespace?: string;
   merged?: SyncDataset;
