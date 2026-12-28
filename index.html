@@ -7,7 +7,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2" />
     <link rel="apple-touch-icon-precomposed" sizes="180x180" href="/apple-touch-icon.png?v=2" />
     <link rel="manifest" href="/manifest.json" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#faf8f3" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#0b110e" media="(prefers-color-scheme: dark)" />
     <meta name="description" content="Private, fast, and offline-first personal wealth & expense tracker." />
@@ -22,8 +22,9 @@
     <script>
       (function() {
         try {
-          var saved = localStorage.getItem('trackwise_theme');
-          var isDark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var settings = JSON.parse(localStorage.getItem('trackwise_settings_v1') || '{}');
+          var theme = settings.theme || 'light';
+          var isDark = theme !== 'system' ? theme === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
           if (isDark) {
             document.documentElement.classList.add('dark');
           } else {

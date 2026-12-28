@@ -11,11 +11,16 @@ import { formatCurrency, formatPercentage, paymentMethodLabel } from '../../util
 import { categoryShares, ownAmount } from '../../utils/shares';
 import { spendByPayee, spendByTag } from '../../utils/insights';
 import { PendingSettlements } from '../common/PendingSettlements';
-import { AccountFilter } from '../common/AccountFilter';
+import { PeriodBar } from '../common/PeriodBar';
 import { CategoryIcon } from '../common/CategoryIcon';
 import { animateCharts, AXIS_PROPS, CHART_COLORS, formatAxisAmount, GRID_PROPS, TOOLTIP_PROPS } from '../common/chartTheme';
 import { EmptyState } from '../common/EmptyState';
+import { monthOfPeriod } from '../../utils/period';
 import { AccountSummary } from './AccountSummary';
+import { BalanceTrend } from './BalanceTrend';
+import { CashFlowChart } from './CashFlowChart';
+import { CategoryShare } from './CategoryShare';
+import { MonthComparison } from './MonthComparison';
 import { SpendRanking } from './SpendRanking';
 import { 
   ResponsiveContainer, 
@@ -36,7 +41,9 @@ const METHOD_COLORS = ['#2c8e6c', '#d0a23e', '#e2725c', '#5b9cc0', '#ec4899', '#
 const DAYS_OF_WEEK = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 export const AnalyticsReports: React.FC = () => {
-  const { filteredTransactions, categories, paymentMethods, settings, totalExpenses, exportCSV } = useExpense();
+  const { filteredTransactions, categories, paymentMethods, settings, totalExpenses, filters, exportCSV } = useExpense();
+  const today = format(new Date(), 'yyyy-MM-dd');
+  const month = monthOfPeriod(filters, today) ?? today.slice(0, 7);
 
   const categoryMap = useMemo(() => {
     return new Map(categories.map((c) => [c.id, c]));
@@ -129,19 +136,25 @@ export const AnalyticsReports: React.FC = () => {
             Deep dive into spending behaviors, payment channels, and weekday patterns
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <AccountFilter className="flex-1 sm:w-48" />
-          <button
-            onClick={exportCSV}
-            className="btn btn-secondary self-start sm:self-auto"
-          >
-            <FileDown size={15} />
-            <span>Export CSV</span>
-          </button>
-        </div>
+        <button onClick={exportCSV} className="btn btn-secondary self-start sm:self-auto">
+          <FileDown size={15} aria-hidden="true" />
+          <span>Export CSV</span>
+        </button>
       </div>
 
+      <PeriodBar />
+
       <PendingSettlements />
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <CashFlowChart lastMonth={month} />
+        <CategoryShare />
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <BalanceTrend />
+        <MonthComparison month={month} />
+      </div>
 
       <AccountSummary />
 

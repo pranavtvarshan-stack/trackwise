@@ -6,6 +6,8 @@ export class FakeGoogle {
   files = new Map<string, { mimeType: string; base64: string }>();
   writes = 0;
   failUploads = false;
+  /** The size of every tab, if a test needs one. */
+  gridSize?: { rowCount: number; columnCount: number };
 
   private parseRange(range: string) {
     const m = /^'?([^'!]+)'?!([A-Z]+)(\d*):([A-Z]+)(\d*)$/.exec(range);
@@ -88,7 +90,7 @@ export class FakeGoogle {
       return json({});
     }
     if (url.includes('?fields=sheets')) {
-      return json({ sheets: [...this.tabs.keys()].map((title) => ({ properties: { title } })) });
+      return json({ sheets: [...this.tabs.keys()].map((title) => ({ properties: { title, gridProperties: this.gridSize } })) });
     }
     throw new Error(`Unexpected request ${url}`);
   };

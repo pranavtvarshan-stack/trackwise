@@ -4,9 +4,8 @@ import {
   ArrowDownRight, 
   Wallet, 
   TrendingUp, 
-  PiggyBank, 
-  Calendar,
   AlertTriangle,
+  ChartPie,
   ChevronRight,
   ReceiptText,
   X,
@@ -14,40 +13,26 @@ import {
 } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
 import { formatCurrency, formatDateDisplay, formatPercentage, roundMoney } from '../../utils/formatters';
-import { DateRangePreset, Transaction } from '../../types';
-import { AccountFilter } from '../common/AccountFilter';
+import { Transaction } from '../../types';
 import { CategoryIcon } from '../common/CategoryIcon';
 import { useTransactionDisplay } from '../common/useTransactionDisplay';
 import { computeAccountActivity } from '../../utils/accounts';
-import { categoryShares, inCategory, ownAmount, spendByCategory } from '../../utils/shares';
+import { categoryShares, inCategory, spendByCategory } from '../../utils/shares';
 import { monthBudget, monthSpending } from '../../utils/budgets';
 import { goalFlow } from '../../utils/goals';
+import { periodLabel } from '../../utils/period';
 import { TransactionDraft } from '../../utils/duplicate';
-import { BorrowedMoney } from '../common/BorrowedMoney';
 import { CardBillAlerts } from '../common/CardBillAlerts';
+import { BackupReminder } from '../common/BackupReminder';
 import { BillAlerts } from '../common/BillAlerts';
-import { PendingSettlements } from '../common/PendingSettlements';
+import { PeriodBar } from '../common/PeriodBar';
 import { AccountStrip } from './AccountStrip';
-import { BalanceTrend } from './BalanceTrend';
-import { MonthComparison } from './MonthComparison';
+import { MoneyOwed } from './MoneyOwed';
 import { SpendHero } from './SpendHero';
 import { StatCard } from './StatCard';
 import { EmptyState } from '../common/EmptyState';
 import { ProgressBar } from '../common/ProgressBar';
-import { animateCharts, AXIS_PROPS, CHART_COLORS, formatAxisAmount, GRID_PROPS, TOOLTIP_PROPS } from '../common/chartTheme';
-import { 
-  ResponsiveContainer, 
-  BarChart, 
-  Bar, 
-  XAxis, 
-  YAxis, 
-  Tooltip, 
-  PieChart, 
-  Pie, 
-  Cell,
-  CartesianGrid
-} from 'recharts';
-import { format, parseISO } from 'date-fns';
+import { format } from 'date-fns';
 
 interface OverviewDashboardProps {
   onOpenAddModal: () => void;
@@ -56,14 +41,6 @@ interface OverviewDashboardProps {
   /** Opens the form for a new transaction with these values filled in. */
   onOpenDraft: (draft: TransactionDraft) => void;
 }
-
-const DATE_RANGE_OPTIONS: { id: DateRangePreset; label: string }[] = [
-  { id: 'this_month', label: 'This Month' },
-  { id: 'last_month', label: 'Last Month' },
-  { id: 'last_30_days', label: 'Last 30 Days' },
-  { id: 'this_year', label: 'This Year' },
-  { id: 'all', label: 'All Time' },
-];
 
 export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
   onOpenAddModal,
@@ -79,7 +56,6 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
     overallBudget,
     settings, 
     filters, 
-    setFilters,
     totalIncome, 
     totalExpenses, 
     netSavings, 
@@ -88,7 +64,6 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
     accounts,
     accountBalances,
     totalBalance,
-    accountTransactions,
     goalFunds,
     reserved
   } = useExpense();
@@ -106,54 +81,6 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
   const categoryMap = useMemo(() => {
     return new Map(categories.map((c) => [c.id, c]));
   }, [categories]);
-
-  // Chart Data: Category Breakdown for Expenses
-  const categoryChartData = useMemo(() => {
-    return [...spendByCategory(filteredTransactions)]
-      .map(([catId, amount]) => {
-        const cat = categoryMap.get(catId);
-        return {
-          name: cat ? cat.name : 'Other',
-          value: Math.round(amount * 100) / 100,
-          color: cat ? cat.color : '#94a3b8',
-        };
-      })
-      .sort((a, b) => b.value - a.value);
-  }, [filteredTransactions, categoryMap]);
-
-  // Chart Data: Monthly Cashflow Trend (past 6 months, for the selected account)
-  const cashflowTrendData = useMemo(() => {
-    const monthMap: Record<string, { month: string; income: number; expense: number; rawDate: string }> = {};
-
-    accountTransactions.forEach((tx) => {
-      if (tx.type === 'transfer') return;
-      try {
-        const d = parseISO(tx.date);
-        const key = format(d, 'yyyy-MM');
-        const monthLabel = format(d, 'MMM yy');
-
-        if (!monthMap[key]) {
-          monthMap[key] = { month: monthLabel, income: 0, expense: 0, rawDate: key };
-        }
-
-        if (tx.type === 'income') {
-          monthMap[key].income += ownAmount(tx);
-        } else if (tx.type === 'expense') {
-          monthMap[key].expense += ownAmount(tx);
-        }
-      } catch {
-        // ignore invalid dates
-      }
-    });
-
-    const sortedMonths = Object.values(monthMap)
-      .sort((a, b) => a.rawDate.localeCompare(b.rawDate))
-      .slice(-6);
-
-    return sortedMonths.length > 0
-      ? sortedMonths
-      : [{ month: format(new Date(), 'MMM yy'), income: 0, expense: 0, rawDate: '' }];
-  }, [accountTransactions]);
 
   // Compute spend for current month budgets
   const budgetStatusList = useMemo(() => {
@@ -287,29 +214,12 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Account and period */}
-      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-        <AccountFilter className="sm:max-w-[220px]" />
-        <div role="group" aria-label="Period" className="flex items-center gap-1 p-1 rounded-full bg-strong/60 overflow-x-auto no-scrollbar">
-          {DATE_RANGE_OPTIONS.map((opt) => (
-            <button
-              key={opt.id}
-              onClick={() => setFilters((prev) => ({ ...prev, dateRange: opt.id }))}
-              aria-pressed={filters.dateRange === opt.id}
-              className={`flex-1 min-h-[36px] px-4 rounded-full text-sm font-medium whitespace-nowrap transition-colors ${
-                filters.dateRange === opt.id ? 'bg-hero text-hero-fg' : 'text-fg-muted hover:text-fg'
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
-      </div>
+      <PeriodBar />
 
       {/* Spending first, then the other figures. Each block opens its details. */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <SpendHero
-          periodLabel={DATE_RANGE_OPTIONS.find((o) => o.id === filters.dateRange)?.label ?? 'Custom Range'}
+          periodLabel={periodLabel(filters, format(new Date(), 'yyyy-MM-dd'))}
           spent={totalExpenses}
           count={expenseTransactions.length}
           budget={budgetTotals}
@@ -675,101 +585,11 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
 
       <CardBillAlerts onOpenDraft={onOpenDraft} />
       <BillAlerts onOpenDraft={onOpenDraft} />
+      <BackupReminder />
 
       <AccountStrip onManageAccounts={() => onNavigateToTab('accounts')} />
 
-      <BorrowedMoney />
-      <PendingSettlements />
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <BalanceTrend />
-        <MonthComparison />
-      </div>
-
-      {/* Charts Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Monthly Cashflow Trend (Income vs Expense) */}
-        <div className="card lg:col-span-2 p-5 sm:p-6">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h3 className="text-base font-semibold text-fg tracking-tight">Cash Flow History</h3>
-              <p className="text-xs text-fg-subtle font-medium">Monthly Income vs. Spending balance</p>
-            </div>
-            <div className="flex items-center gap-3 sm:gap-4 text-xs font-semibold">
-              <div className="flex items-center gap-1.5 text-fg-muted font-medium">
-                <span className="w-2.5 h-2.5 rounded-full bg-income-vivid inline-block"></span>
-                <span>Income</span>
-              </div>
-              <div className="flex items-center gap-1.5 text-fg-muted font-medium">
-                <span className="w-2.5 h-2.5 rounded-full bg-expense-vivid inline-block"></span>
-                <span>Expense</span>
-              </div>
-            </div>
-          </div>
-          <div className="h-56 sm:h-64 lg:h-80 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={cashflowTrendData} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
-                <CartesianGrid {...GRID_PROPS} />
-                <XAxis dataKey="month" {...AXIS_PROPS} />
-                <YAxis {...AXIS_PROPS} width={48} tickFormatter={(value: number) => formatAxisAmount(value, settings.currency.code)} />
-                <Tooltip {...TOOLTIP_PROPS} formatter={(val: number) => formatCurrency(val, settings.currency, settings.showDecimals)} />
-                <Bar dataKey="income" name="Income" fill={CHART_COLORS.income} isAnimationActive={animateCharts()} radius={[4, 4, 0, 0]} maxBarSize={36} />
-                <Bar dataKey="expense" name="Expense" fill={CHART_COLORS.expense} isAnimationActive={animateCharts()} radius={[4, 4, 0, 0]} maxBarSize={36} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-
-        {/* Expense Category Breakdown Donut */}
-        <div className="card p-5 sm:p-6 flex flex-col">
-          <div className="flex items-center justify-between mb-2">
-            <h3 className="text-base font-semibold text-fg tracking-tight">Category Share</h3>
-            <span className="text-xs font-semibold uppercase tracking-wider text-fg-subtle bg-muted px-2 py-0.5 rounded-full">Expenses</span>
-          </div>
-          {categoryChartData.length === 0 ? (
-            <EmptyState icon={PiggyBank} title="No expenses yet" description="No expense data found for this period" />
-          ) : (
-            <>
-              <div className="h-48 w-full relative">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={categoryChartData}
-                      dataKey="value"
-                      nameKey="name"
-                      cx="50%"
-                      cy="50%"
-                      innerRadius={50}
-                      outerRadius={75}
-                      paddingAngle={2}
-                      stroke={CHART_COLORS.surface}
-                      isAnimationActive={animateCharts()}
-                    >
-                      {categoryChartData.map((entry, index) => (
-                        <Cell key={`cell-${index}`} fill={entry.color} />
-                      ))}
-                    </Pie>
-                    <Tooltip {...TOOLTIP_PROPS} formatter={(val: number) => formatCurrency(val, settings.currency, settings.showDecimals)} />
-                  </PieChart>
-                </ResponsiveContainer>
-              </div>
-              <div className="mt-2 space-y-1.5 max-h-36 overflow-y-auto pr-1 custom-scrollbar">
-                {categoryChartData.slice(0, 5).map((item) => (
-                  <div key={item.name} className="flex items-center justify-between text-xs p-1 rounded-lg hover:bg-muted transition-colors">
-                    <div className="flex items-center gap-2 truncate">
-                      <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: item.color }} />
-                      <span className="text-fg truncate font-semibold">{item.name}</span>
-                    </div>
-                    <span className="text-fg font-semibold whitespace-nowrap ml-2">
-                      {formatCurrency(item.value, settings.currency, false)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-        </div>
-      </div>
+      <MoneyOwed onNavigateToTab={onNavigateToTab} />
 
       {/* Two Columns: Recent Transactions & Active Budget Health */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -856,6 +676,16 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
           </div>
         </div>
       </div>
+
+      <button
+        type="button"
+        onClick={() => onNavigateToTab('analytics')}
+        className="card w-full min-h-[56px] px-5 py-3 flex items-center gap-3 text-left hover:bg-muted transition-colors"
+      >
+        <ChartPie size={18} aria-hidden="true" className="flex-shrink-0 text-accent-text" />
+        <span className="flex-1 text-sm font-semibold text-fg">See charts and trends in Insights</span>
+        <ChevronRight size={16} aria-hidden="true" className="flex-shrink-0 text-fg-subtle" />
+      </button>
     </div>
   );
 };

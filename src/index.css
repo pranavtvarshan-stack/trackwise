@@ -144,11 +144,16 @@
   }
 
   /* Prevent iOS Safari from zooming into form fields on focus */
-  @media screen and (max-width: 640px) {
+  @media screen and (max-width: 640px), (pointer: coarse) {
     input, select, textarea {
       font-size: 16px !important;
     }
   }
+}
+
+/* Everything but the lock screen, dialogs and calendars outside the app's own element included */
+body.app-locked > :not(.app-lock) {
+  display: none !important;
 }
 
 @layer components {

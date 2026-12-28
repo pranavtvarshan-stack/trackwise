@@ -2,7 +2,7 @@ import { addDays, format, parseISO } from 'date-fns';
 import { Account, RecurringTransaction } from '../types';
 import { isUsableAccount } from './accounts';
 import { roundMoney } from './formatters';
-import { advanceDate, canLog } from './recurring';
+import { canLog, dueAfter, hasCycle, isLive } from './recurring';
 
 export const FORECAST_DAYS = 30;
 
@@ -46,9 +46,9 @@ export function billShortages(
     if (id) flows.set(id, [...(flows.get(id) ?? []), flow]);
   };
   for (const item of recurring) {
-    if (item.isDeleted || !item.active || !canLog(item)) continue;
-    for (let i = 0; i < 1000; i++) {
-      const due = advanceDate(item.nextDueDate, item.frequency, i);
+    if (!isLive(item) || !canLog(item)) continue;
+    for (let i = 0; i < 1000 && hasCycle(item, i); i++) {
+      const due = dueAfter(item, i);
       if (due > end) break;
       const flow = { date: due < today ? today : due, title: item.title };
       add(item.accountId, { ...flow, amount: item.type === 'income' ? item.amount : -item.amount });

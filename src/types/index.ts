@@ -132,6 +132,8 @@ export interface GoogleSyncInfo {
   errorMessage?: string;
   /** Non-blocking problems found in the Sheet during the last sync. */
   warnings?: string[];
+  /** How much of Google's size limit the Sheet uses, 0 to 100. Known after a sync. */
+  sheetPercentFull?: number;
 }
 
 /** Cycles skipped in a row. It stops applying once the due date moves on. */
@@ -150,6 +152,9 @@ export interface RecurringTransaction {
   accountId: string;
   transferToAccountId?: string; // only when type === 'transfer'
   skip?: SkippedCycles;
+  billDay?: number; // the real due day (29 to 31) while the due date is in a shorter month
+  endDate?: string; // YYYY-MM-DD, the last day a payment can be due
+  paymentsLeft?: number; // counts down to 0; used instead of endDate
   extraRev?: number;
   paymentMethod: PaymentMethod;
   frequency: 'daily' | 'weekly' | 'monthly' | 'yearly';

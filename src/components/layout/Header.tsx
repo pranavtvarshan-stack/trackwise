@@ -11,7 +11,9 @@ import {
   Moon,
   RefreshCw,
   Check,
-  AlertTriangle
+  AlertTriangle,
+  LockKeyhole,
+  LockKeyholeOpen
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { useExpense } from '../../context/ExpenseContext';
@@ -19,6 +21,11 @@ import { useGoogleAuth } from '../../context/GoogleAuthContext';
 import { AccountAvatar } from '../common/AccountAvatar';
 import { AccountMenu } from './AccountMenu';
 import { Brand } from './Brand';
+import { canUseAppLock, lockNow } from '../../services/appLock';
+import { PinDialog } from '../lock/PinDialog';
+import { useAppLock } from '../lock/useAppLock';
+import { useConfirm } from '../common/useConfirm';
+import { isLive } from '../../utils/recurring';
 
 interface HeaderProps {
   title: string;
@@ -49,14 +56,17 @@ export const Header: React.FC<HeaderProps> = ({ title, onOpenAddModal, onOpenQui
     loginWithGoogle
   } = useGoogleAuth();
 
+  const appLock = useAppLock();
+  const [isSettingPin, setIsSettingPin] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [manualSyncing, setManualSyncing] = useState(false);
+  const { ask, dialog } = useConfirm();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Check how many recurring bills are due today or overdue
   const today = format(new Date(), 'yyyy-MM-dd');
-  const dueRecurring = recurring.filter(r => r.active && r.nextDueDate <= today);
+  const dueRecurring = recurring.filter(r => isLive(r) && r.nextDueDate <= today);
 
   const hasSyncProblem = user !== null && (isTokenExpired || syncInfo.syncState === 'token_expired' || syncInfo.syncState === 'error');
 
@@ -69,9 +79,9 @@ export const Header: React.FC<HeaderProps> = ({ title, onOpenAddModal, onOpenQui
         if (content) {
           const success = importJSON(content);
           if (success) {
-            alert('Data imported successfully!');
+            ask({ title: 'Backup restored', message: 'Your data was imported from the backup file.' });
           } else {
-            alert('Failed to parse backup JSON file.');
+            ask({ title: 'Could not read that file', message: 'It is not a TrackWise backup, or it is damaged. Nothing was changed.' });
           }
         }
       };
@@ -202,10 +212,23 @@ export const Header: React.FC<HeaderProps> = ({ title, onOpenAddModal, onOpenQui
               {settings.hideAmounts ? <EyeOff size={17} aria-hidden="true" /> : <Eye size={17} aria-hidden="true" />}
             </button>
 
-            {/* Dark / Light Mode Toggle Button. Settings has it too, so a sync problem takes its place on phones. */}
+            {canUseAppLock() && (
+              <button
+                onClick={() => (appLock ? lockNow() : setIsSettingPin(true))}
+                aria-label={appLock ? 'Lock the app now' : 'Set up app lock'}
+                title={appLock ? 'Lock the app now' : 'Set up app lock'}
+                className={`${hasSyncProblem ? 'hidden sm:inline-flex' : 'inline-flex'} items-center justify-center flex-shrink-0 w-10 h-10 rounded-full bg-surface border border-line text-fg-muted hover:text-fg hover:bg-muted transition-colors`}
+              >
+                {appLock ? <LockKeyhole size={17} aria-hidden="true" /> : <LockKeyholeOpen size={17} aria-hidden="true" />}
+              </button>
+            )}
+            {dialog}
+            {isSettingPin && <PinDialog mode="create" onClose={() => setIsSettingPin(false)} />}
+
+            {/* Dark / Light Mode Toggle Button. Phones have it in Settings only, to make room for the lock. */}
             <button
               onClick={toggleTheme}
-              className={`${hasSyncProblem ? 'hidden sm:inline-flex' : 'inline-flex'} items-center justify-center flex-shrink-0 w-10 h-10 rounded-full bg-surface border border-line text-fg-muted hover:text-fg hover:bg-muted transition-colors`}
+              className={`${canUseAppLock() || hasSyncProblem ? 'hidden sm:inline-flex' : 'inline-flex'} items-center justify-center flex-shrink-0 w-10 h-10 rounded-full bg-surface border border-line text-fg-muted hover:text-fg hover:bg-muted transition-colors`}
               title={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
               aria-label="Toggle theme"
             >

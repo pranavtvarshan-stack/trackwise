@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import { GoogleUser, GoogleSyncInfo, SyncDataset, SyncResult } from '../types';
 import {
   fetchGoogleUserInfo,
+  NEARLY_FULL_PERCENT,
   findOrCreateTrackWiseSheet,
   syncWithSheet,
 } from '../services/googleSheetsService';
@@ -30,6 +31,18 @@ const SYNC_LOCK_NAME = 'trackwise_sheets_sync';
 const OAUTH_PKCE_STORAGE_KEY = 'trackwise_oauth_pkce';
 /** How long switching accounts waits for a sync that is still running. */
 const SWITCH_WAIT_MS = 5000;
+/** When the "nearly full" warning was last closed. It comes back after a week. */
+const SHEET_FULL_SEEN_KEY = 'trackwise_sheet_full_seen';
+const SHEET_FULL_REPEAT_MS = 7 * 24 * 60 * 60 * 1000;
+
+function nearlyFullWarning(percentFull: number): string[] {
+  const seen = Number(localStorage.getItem(SHEET_FULL_SEEN_KEY)) || 0;
+  if (percentFull < NEARLY_FULL_PERCENT || Date.now() - seen < SHEET_FULL_REPEAT_MS) return [];
+  return [
+    `Your Google Sheet is ${Math.floor(percentFull)}% full. When it is full, TrackWise can no longer back up to it. ` +
+      'Download a backup, then make room by deleting tabs you added, or empty rows and columns.',
+  ];
+}
 
 // In-memory sequential fallback mutex when Web Locks API is unavailable
 let fallbackSyncLockChain: Promise<void> = Promise.resolve();
@@ -634,8 +647,11 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   }, [signOut]);
 
   const dismissSyncNotice = useCallback(() => {
+    if ((syncInfo.sheetPercentFull ?? 0) >= NEARLY_FULL_PERCENT) {
+      localStorage.setItem(SHEET_FULL_SEEN_KEY, String(Date.now()));
+    }
     setSyncInfo((prev) => ({ ...prev, errorMessage: undefined, warnings: undefined }));
-  }, []);
+  }, [syncInfo.sheetPercentFull]);
 
   const continueOffline = useCallback(() => {
     setIsOfflineMode(true);
@@ -695,7 +711,8 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
           if (!isStillOpen()) return { success: false };
           const nowIso = new Date().toISOString();
-          const { merged, changed, warnings } = result;
+          const { merged, changed, percentFull } = result;
+          const warnings = [...result.warnings, ...nearlyFullWarning(percentFull)];
           setSyncInfo((prev) => ({
             ...prev,
             syncState: 'synced',
@@ -703,6 +720,7 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             pendingCount: 0,
             errorMessage: undefined,
             warnings: warnings.length > 0 ? warnings : undefined,
+            sheetPercentFull: percentFull,
           }));
           localStorage.setItem(AUTH_STORAGE_KEYS.LAST_SYNC, nowIso);
 

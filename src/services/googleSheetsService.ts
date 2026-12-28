@@ -36,6 +36,9 @@ import {
 
 const SHEET_TITLE = 'TrackWise Pro - Personal Finance';
 const SHEETS_API = 'https://sheets.googleapis.com/v4/spreadsheets';
+/** Google's limit for one file. Empty cells inside a tab count too. */
+const MAX_CELLS = 10_000_000;
+export const NEARLY_FULL_PERCENT = 80;
 
 /** Tabs that hold records, in the order they are read. */
 const DATA_TABS = [
@@ -77,6 +80,7 @@ export interface RemoteData {
   receipts: RemoteTab<ReceiptRow>;
   details: RemoteTab<DetailRow>;
   issues: SheetIssue[];
+  percentFull: number;
   /** Core tabs that were missing and had to be created again. */
   restoredTabs: string[];
 }
@@ -132,15 +136,24 @@ export async function findOrCreateTrackWiseSheet(
   };
 }
 
-/** Creates any missing tabs and returns their titles. */
-async function ensureTabsExist(accessToken: string, spreadsheetId: string): Promise<string[]> {
+/** Creates any missing tabs and returns their titles, with how full the Sheet is. */
+async function ensureTabsExist(
+  accessToken: string,
+  spreadsheetId: string
+): Promise<{ created: string[]; percentFull: number }> {
   const res = await googleFetch(
     accessToken,
-    `${SHEETS_API}/${spreadsheetId}?fields=sheets(properties(title))`,
+    `${SHEETS_API}/${spreadsheetId}?fields=sheets(properties(title,gridProperties(rowCount,columnCount)))`,
     'Opening your TrackWise Sheet'
   );
   const meta = await res.json();
-  const existing = new Set((meta.sheets || []).map((s: { properties?: { title?: string } }) => s.properties?.title));
+  type Tab = { properties?: { title?: string; gridProperties?: { rowCount?: number; columnCount?: number } } };
+  const tabs: Tab[] = meta.sheets || [];
+  const existing = new Set(tabs.map((s) => s.properties?.title));
+  const cells = tabs.reduce((sum, { properties }) => {
+    const grid = properties?.gridProperties;
+    return sum + (grid?.rowCount ?? 0) * (grid?.columnCount ?? 0);
+  }, 0);
   const missing = ALL_TAB_TITLES.filter((title) => !existing.has(title));
   if (missing.length > 0) {
     await googleFetch(
@@ -150,7 +163,7 @@ async function ensureTabsExist(accessToken: string, spreadsheetId: string): Prom
       jsonPost({ requests: missing.map((title) => ({ addSheet: { properties: { title } } })) })
     );
   }
-  return missing;
+  return { created: missing, percentFull: Math.min(100, (cells / MAX_CELLS) * 100) };
 }
 
 /**
@@ -158,7 +171,7 @@ async function ensureTabsExist(accessToken: string, spreadsheetId: string): Prom
  * Throws SheetStructureError, before anything is written, if a tab's columns were changed.
  */
 export async function pullDataFromSheet(accessToken: string, spreadsheetId: string): Promise<RemoteData> {
-  const created = await ensureTabsExist(accessToken, spreadsheetId);
+  const { created, percentFull } = await ensureTabsExist(accessToken, spreadsheetId);
   const ranges = DATA_TABS.map(
     (tab) => `ranges=${encodeURIComponent(`'${tab.title}'!A1:${columnLetter(tab.headers.length)}`)}`
   ).join('&');
@@ -202,6 +215,7 @@ export async function pullDataFromSheet(accessToken: string, spreadsheetId: stri
   const coreTabs: string[] = [transactionsTab.title, budgetsTab.title];
   return {
     ...tabs,
+    percentFull,
     issues: Object.values(tabs).flatMap((tab) => tab.issues),
     restoredTabs: created.length < ALL_TAB_TITLES.length ? created.filter((t) => coreTabs.includes(t)) : [],
   };
@@ -316,7 +330,7 @@ export async function syncWithSheet(
   spreadsheetId: string,
   local: SyncDataset,
   currencySymbol: string
-): Promise<{ merged: SyncDataset; changed: boolean; warnings: string[] }> {
+): Promise<{ merged: SyncDataset; changed: boolean; warnings: string[]; percentFull: number }> {
   const remote = await pullDataFromSheet(accessToken, spreadsheetId);
   // A purge clears whole tabs, so skip it while any row is unreadable: that row may be the only copy.
   const purge =
@@ -363,5 +377,6 @@ export async function syncWithSheet(
     merged,
     changed: files.downloaded || computeSyncFingerprint(merged) !== computeSyncFingerprint(local),
     warnings,
+    percentFull: remote.percentFull,
   };
 }

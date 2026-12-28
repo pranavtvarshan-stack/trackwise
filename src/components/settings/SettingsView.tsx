@@ -26,12 +26,15 @@ import { useExpense } from '../../context/ExpenseContext';
 import { useGoogleAuth } from '../../context/GoogleAuthContext';
 import { CURRENCIES, DATE_FORMATS } from '../../constants/defaults';
 import { format } from 'date-fns';
-import { formatCurrencyExact, hasDecimals } from '../../utils/formatters';
+import { formatCurrencyExact, formatDate, hasDecimals } from '../../utils/formatters';
 import { FIELD_CLASS, LABEL_CLASS } from '../common/formStyles';
-import { Category, EntryType, PaymentMethodItem } from '../../types';
+import { Category, PaymentMethodItem } from '../../types';
 import { AccountAvatar } from '../common/AccountAvatar';
 import { CategoryIcon } from '../common/CategoryIcon';
+import { IconPicker } from '../common/IconPicker';
 import { CATEGORY_ICON_NAMES, PAYMENT_METHOD_ICON_NAMES } from '../common/iconRegistry';
+import { useConfirm } from '../common/useConfirm';
+import { AppLockSection } from '../lock/AppLockSection';
 import { LegalLinks } from '../legal/LegalLinks';
 import { RulesManager } from './RulesManager';
 import { DisconnectSection } from './DisconnectSection';
@@ -40,6 +43,8 @@ const PRESET_COLORS = [
   '#f97316', '#10b981', '#6366f1', '#06b6d4', '#eab308', '#ec4899',
   '#8b5cf6', '#ef4444', '#14b8a6', '#3b82f6', '#f43f5e', '#84cc16'
 ];
+
+const TYPE_NAMES: Record<Category['type'], string> = { expense: 'Expense', income: 'Income', both: 'Expense and income' };
 
 interface SettingsViewProps {
   onNavigateToTab: (tab: string) => void;
@@ -60,6 +65,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
     deletePaymentMethod,
     clearData, 
     exportJSON, 
+    lastBackup,
     exportCSV, 
     importJSON 
   } = useExpense();
@@ -75,10 +81,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const { ask, dialog } = useConfirm();
 
   // New Category Form State
   const [newCatName, setNewCatName] = useState('');
-  const [newCatType, setNewCatType] = useState<EntryType>('expense');
+  const [newCatType, setNewCatType] = useState<Category['type']>('expense');
   const [newCatColor, setNewCatColor] = useState(PRESET_COLORS[0]);
   const [newCatIcon, setNewCatIcon] = useState(CATEGORY_ICON_NAMES[0]);
 
@@ -129,15 +136,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
 
   const handleDeleteCategory = (cat: Category) => {
     if (categories.length <= 1) {
-      alert('Cannot delete the only remaining category. You must keep at least one category.');
+      ask({ title: 'Keep one category', message: 'This is your only category. Add another before deleting it.' });
       return;
     }
-    if (confirm(`Delete category "${cat.name}"? It will no longer appear when recording transactions.`)) {
-      const ok = deleteCategory(cat.id);
-      if (ok) {
-        showNotification(`Category "${cat.name}" deleted.`);
-      }
-    }
+    ask({
+      title: 'Delete category?',
+      message: `"${cat.name}" will no longer appear when recording transactions.`,
+      onConfirm: () => {
+        if (deleteCategory(cat.id)) showNotification(`Category "${cat.name}" deleted.`);
+      },
+    });
   };
 
   const handleAddPaymentMethod = (e: React.FormEvent) => {
@@ -168,15 +176,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
 
   const handleDeletePaymentMethod = (pm: PaymentMethodItem) => {
     if (paymentMethods.length <= 1) {
-      alert('Cannot delete the only remaining payment method. You must keep at least one.');
+      ask({ title: 'Keep one payment method', message: 'This is your only payment method. Add another before deleting it.' });
       return;
     }
-    if (confirm(`Delete payment method "${pm.label}"? It will no longer appear when recording transactions.`)) {
-      const ok = deletePaymentMethod(pm.id);
-      if (ok) {
-        showNotification(`Payment method "${pm.label}" deleted.`);
-      }
-    }
+    ask({
+      title: 'Delete payment method?',
+      message: `"${pm.label}" will no longer appear when recording transactions.`,
+      onConfirm: () => {
+        if (deletePaymentMethod(pm.id)) showNotification(`Payment method "${pm.label}" deleted.`);
+      },
+    });
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -188,7 +197,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
         if (content && importJSON(content)) {
           showNotification('Backup restored successfully!');
         } else {
-          alert('Failed to parse backup JSON file.');
+          ask({ title: 'Could not read that file', message: 'It is not a TrackWise backup, or it is damaged. Nothing was changed.' });
         }
       };
       reader.readAsText(file);
@@ -198,6 +207,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
 
   return (
     <div className="space-y-6 max-w-4xl mx-auto">
+      {dialog}
       <div>
         <h2 className="text-xl font-bold text-fg">Preferences & Settings</h2>
         <p className="text-xs text-fg-muted">
@@ -330,6 +340,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
         </div>
       </div>
 
+      <AppLockSection />
+
       {/* Accounts */}
       <button
         type="button"
@@ -364,7 +376,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
             Create Custom Category
           </h4>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-fg-muted mb-1">Name</label>
               <input
@@ -381,29 +393,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
               <label className="block text-xs font-semibold text-fg-muted mb-1">Type</label>
               <select
                 value={newCatType}
-                onChange={(e) => setNewCatType(e.target.value as EntryType)}
+                aria-label="Category type"
+                onChange={(e) => setNewCatType(e.target.value as Category['type'])}
                 className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
               >
                 <option value="expense">Expense (-)</option>
                 <option value="income">Income (+)</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-fg-muted mb-1">Icon</label>
-              <select
-                value={newCatIcon}
-                onChange={(e) => setNewCatIcon(e.target.value)}
-                className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
-              >
-                {CATEGORY_ICON_NAMES.map((icon) => (
-                  <option key={icon} value={icon}>
-                    {icon}
-                  </option>
-                ))}
+                <option value="both">Both</option>
               </select>
             </div>
           </div>
+
+          <IconPicker label="Icon" icons={CATEGORY_ICON_NAMES} value={newCatIcon} onChange={setNewCatIcon} color={newCatColor} />
 
           {/* Color Picker palette */}
           <div>
@@ -454,9 +455,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
                   </div>
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-fg truncate">{cat.name}</p>
-                    <span className="text-xs capitalize text-fg-subtle">
-                      {cat.type}
-                    </span>
+                    <span className="text-xs text-fg-subtle">{TYPE_NAMES[cat.type]}</span>
                   </div>
                 </div>
 
@@ -500,7 +499,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
             Add New Payment Mode
           </h4>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
             <div>
               <label className="block text-xs font-semibold text-fg-muted mb-1">Method Name</label>
               <input
@@ -512,22 +511,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
                 required
               />
             </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-fg-muted mb-1">Icon</label>
-              <select
-                value={newPmIcon}
-                onChange={(e) => setNewPmIcon(e.target.value)}
-                className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
-              >
-                {PAYMENT_METHOD_ICON_NAMES.map((icon) => (
-                  <option key={icon} value={icon}>
-                    {icon}
-                  </option>
-                ))}
-              </select>
-            </div>
           </div>
+
+          <IconPicker label="Icon" icons={PAYMENT_METHOD_ICON_NAMES} value={newPmIcon} onChange={setNewPmIcon} />
 
           <button
             type="submit"
@@ -581,7 +567,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
       {/* Edit Category Modal */}
       {editingCategory && (
         <div className="!m-0 fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 animate-scrim">
-          <div className="animate-sheet bg-surface rounded-t-3xl sm:rounded-2xl border border-line shadow-overlay max-w-sm w-full p-5 sm:p-6 space-y-4 pb-safe sm:pb-6">
+          <div className="animate-sheet bg-surface rounded-t-3xl sm:rounded-2xl border border-line shadow-overlay max-w-sm w-full max-h-[92dvh] overflow-y-auto p-5 sm:p-6 space-y-4 pb-safe sm:pb-6">
             <div className="flex items-center justify-between border-b border-line pb-3">
               <h3 className="text-base font-semibold text-fg">Edit Category</h3>
               <button onClick={() => setEditingCategory(null)} aria-label="Close" className="icon-btn -mr-2">
@@ -604,7 +590,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
                 <label className="block text-xs font-semibold text-fg-muted mb-1">Type</label>
                 <select
                   value={editingCategory.type}
-                  onChange={(e) => setEditingCategory({ ...editingCategory, type: e.target.value as any })}
+                  onChange={(e) => setEditingCategory({ ...editingCategory, type: e.target.value as Category['type'] })}
                   className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
                 >
                   <option value="expense">Expense (-)</option>
@@ -613,18 +599,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
                 </select>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-fg-muted mb-1">Icon</label>
-                <select
-                  value={editingCategory.icon}
-                  onChange={(e) => setEditingCategory({ ...editingCategory, icon: e.target.value })}
-                  className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
-                >
-                  {CATEGORY_ICON_NAMES.map((i) => (
-                    <option key={i} value={i}>{i}</option>
-                  ))}
-                </select>
-              </div>
+              <IconPicker
+                label="Icon"
+                icons={CATEGORY_ICON_NAMES}
+                value={editingCategory.icon}
+                onChange={(icon) => setEditingCategory({ ...editingCategory, icon })}
+                color={editingCategory.color}
+              />
 
               <div>
                 <label className="block text-xs font-semibold text-fg-muted mb-1.5">Color</label>
@@ -668,7 +649,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
       {/* Edit Payment Method Modal */}
       {editingPm && (
         <div className="!m-0 fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 animate-scrim">
-          <div className="animate-sheet bg-surface rounded-t-3xl sm:rounded-2xl border border-line shadow-overlay max-w-sm w-full p-5 sm:p-6 space-y-4 pb-safe sm:pb-6">
+          <div className="animate-sheet bg-surface rounded-t-3xl sm:rounded-2xl border border-line shadow-overlay max-w-sm w-full max-h-[92dvh] overflow-y-auto p-5 sm:p-6 space-y-4 pb-safe sm:pb-6">
             <div className="flex items-center justify-between border-b border-line pb-3">
               <h3 className="text-base font-semibold text-fg">Edit Payment Method</h3>
               <button onClick={() => setEditingPm(null)} aria-label="Close" className="icon-btn -mr-2">
@@ -687,18 +668,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-fg-muted mb-1">Icon</label>
-                <select
-                  value={editingPm.icon}
-                  onChange={(e) => setEditingPm({ ...editingPm, icon: e.target.value })}
-                  className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
-                >
-                  {PAYMENT_METHOD_ICON_NAMES.map((i) => (
-                    <option key={i} value={i}>{i}</option>
-                  ))}
-                </select>
-              </div>
+              <IconPicker
+                label="Icon"
+                icons={PAYMENT_METHOD_ICON_NAMES}
+                value={editingPm.icon}
+                onChange={(icon) => setEditingPm({ ...editingPm, icon })}
+              />
 
               <div className="pt-2 flex justify-end gap-2 border-t border-line">
                 <button
@@ -774,8 +749,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
               </div>
             </div>
 
-            <div className="flex items-center justify-between text-xs text-fg-muted pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-fg-muted pt-1">
               <span>Last Auto-Synced: <strong className="text-fg">{syncInfo.lastSyncedAt ? new Date(syncInfo.lastSyncedAt).toLocaleString() : 'Pending'}</strong></span>
+              {syncInfo.sheetPercentFull !== undefined && (
+                <span>
+                  Sheet space used: <strong className="text-fg">{syncInfo.sheetPercentFull < 1 ? 'less than 1' : Math.floor(syncInfo.sheetPercentFull)}%</strong>
+                </span>
+              )}
               {isTokenExpired && (
                 <button onClick={reconnectSync} className="text-warn-text font-semibold hover:underline">
                   Session expired — click to reconnect
@@ -825,7 +805,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
           >
             <Download size={18} className="text-fg-muted" />
             <span className="text-xs font-semibold text-fg">Backup All (JSON)</span>
-            <span className="text-xs text-fg-subtle">Full data snapshot</span>
+            <span className="text-xs text-fg-subtle">{lastBackup ? `Last: ${formatDate(format(new Date(lastBackup), 'yyyy-MM-dd'))}` : 'Never downloaded here'}</span>
           </button>
 
           <button
@@ -858,12 +838,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
             </p>
           </div>
           <button
-            onClick={() => {
-              if (confirm('Are you sure you want to delete ALL transactions, budgets, savings goals and recurring items, and reset every account balance to 0? This cannot be undone.')) {
-                clearData();
-                showNotification('All transactions cleared and account balances reset.');
-              }
-            }}
+            onClick={() =>
+              ask({
+                title: 'Delete everything?',
+                message:
+                  'This deletes ALL transactions, budgets, savings goals and recurring items, and resets every account balance to 0. This cannot be undone.',
+                confirmLabel: 'Delete everything',
+                onConfirm: () => {
+                  clearData();
+                  showNotification('All transactions cleared and account balances reset.');
+                },
+              })
+            }
             className="btn flex-shrink-0 border border-expense-line text-expense-text hover:bg-expense-soft"
           >
             <Trash2 size={14} />

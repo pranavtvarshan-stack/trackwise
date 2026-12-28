@@ -7,14 +7,14 @@ import { Account, OwedShare, RecurringTransaction, SkippedCycles, SplitPart, Tra
  */
 export type ExtrasKind = 'transaction' | 'recurring' | 'account';
 export type Extras = Pick<Transaction, 'splits' | 'owed' | 'settles' | 'goalId' | 'goalOut' | 'loan'> &
-  Pick<RecurringTransaction, 'transferToAccountId' | 'skip'> &
+  Pick<RecurringTransaction, 'transferToAccountId' | 'skip' | 'billDay' | 'endDate' | 'paymentsLeft'> &
   Pick<Account, 'creditLimit' | 'statementDay' | 'dueDay' | 'interestRate'>;
 
 type WithExtras = Transaction | RecurringTransaction | Account;
 
 const KEYS: Record<ExtrasKind, (keyof Extras)[]> = {
   transaction: ['splits', 'owed', 'settles', 'goalId', 'goalOut', 'loan'],
-  recurring: ['transferToAccountId', 'skip'],
+  recurring: ['transferToAccountId', 'skip', 'billDay', 'endDate', 'paymentsLeft'],
   account: ['creditLimit', 'statementDay', 'dueDay', 'interestRate'],
 };
 
@@ -54,6 +54,9 @@ const READ: { [K in keyof Required<Extras>]: (v: unknown) => Extras[K] } = {
     const [start, end, count] = [isoDate(from), isoDate(to), positive(cycles)];
     return start && end && count ? { from: start, to: end, cycles: Math.floor(count) } : undefined;
   },
+  billDay: dayOfMonth,
+  endDate: isoDate,
+  paymentsLeft: (v) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : undefined),
   transferToAccountId: text,
   creditLimit: positive,
   statementDay: dayOfMonth,

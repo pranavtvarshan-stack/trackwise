@@ -16,6 +16,7 @@ import {
 import { cleanSettings, getStoredSettings, saveSettings } from '../utils/storage';
 import { DB_BLOCKED_EVENT, GUEST_NAMESPACE, loadUserDataset, saveCollection } from '../utils/idbStorage';
 import { createBackup, downloadJson, restoreBackup } from '../utils/backup';
+import { readLastBackup, saveLastBackup } from '../utils/backupReminder';
 import {
   bump,
   computeAccountBalances,
@@ -179,6 +180,8 @@ interface ExpenseContextType {
   // Data Management
   clearData: () => void;
   exportJSON: () => void;
+  /** When this user last downloaded a full backup on this device. */
+  lastBackup: string | null;
   exportCSV: () => void;
   isExportModalOpen: boolean;
   setIsExportModalOpen: (open: boolean) => void;
@@ -250,6 +253,7 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
   setDateFormat(settings.dateFormat);
   const [filters, setFilters] = useState<FilterState>(defaultFilters);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [backupSavedAt, setBackupSavedAt] = useState('');
   const [undoableIds, setUndoableIds] = useState<ReadonlySet<string> | null>(null);
 
   const dataset = useMemo<SyncDataset>(
@@ -877,7 +881,11 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const exportJSON = () => {
     downloadJson(createBackup(dataset, settings), `trackwise_backup_${format(new Date(), 'yyyy-MM-dd')}.json`);
+    const now = new Date().toISOString();
+    saveLastBackup(currentNamespace, now);
+    setBackupSavedAt(now); // only to show it
   };
+  const lastBackup = useMemo(() => readLastBackup(currentNamespace), [currentNamespace, backupSavedAt]);
 
   const exportCSV = () => {
     setIsExportModalOpen(true);
@@ -969,6 +977,7 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
         resetFilters,
         clearData,
         exportJSON,
+        lastBackup,
         exportCSV,
         isExportModalOpen,
         setIsExportModalOpen,

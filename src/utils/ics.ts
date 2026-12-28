@@ -1,9 +1,10 @@
 import { addDays, format, parseISO } from 'date-fns';
 import { RecurringTransaction } from '../types';
+import { billDayOf, isLive } from './recurring';
 
-/** Bills that can go in a calendar: active money going out, including transfers such as card payments. */
+/** Bills that can go in a calendar: unfinished money going out, including transfers such as card payments. */
 export const calendarBills = (items: RecurringTransaction[]): RecurringTransaction[] =>
-  items.filter((r) => !r.isDeleted && r.active && r.type !== 'income');
+  items.filter((r) => isLive(r) && r.type !== 'income');
 
 const escapeText = (text: string): string =>
   text.replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/[,;]/g, (c) => `\\${c}`);
@@ -28,13 +29,18 @@ function fold(line: string): string {
 }
 
 /** Calendars skip months without a 29th, 30th or 31st, so those use the last day that exists instead. */
-function repeatRule({ frequency, nextDueDate }: RecurringTransaction): string {
-  const [, month, day] = nextDueDate.split('-').map(Number);
+function repeatRule(item: RecurringTransaction): string {
+  const { frequency } = item;
+  const month = Number(item.nextDueDate.slice(5, 7));
+  const day = billDayOf(item);
   const lastOf = `BYMONTHDAY=${[28, 29, 30, 31].filter((d) => d <= day).join(',')};BYSETPOS=-1`;
   if (frequency === 'monthly' && day > 28) return `FREQ=MONTHLY;${lastOf}`;
   if (frequency === 'yearly' && month === 2 && day === 29) return `FREQ=YEARLY;BYMONTH=2;${lastOf}`;
   return `FREQ=${frequency.toUpperCase()}`;
 }
+
+const endRule = ({ paymentsLeft, endDate }: RecurringTransaction): string =>
+  paymentsLeft !== undefined ? `;COUNT=${paymentsLeft}` : endDate ? `;UNTIL=${endDate.replace(/-/g, '')}` : '';
 
 /**
  * A calendar file with one repeating all-day event per bill and a reminder at 9 am the day before.
@@ -57,7 +63,7 @@ export function buildBillsCalendar(
       `SEQUENCE:${item.rev ?? 0}`,
       `DTSTART;VALUE=DATE:${day(start)}`,
       `DTEND;VALUE=DATE:${day(addDays(start, 1))}`,
-      `RRULE:${repeatRule(item)}`,
+      `RRULE:${repeatRule(item)}${endRule(item)}`,
       `SUMMARY:${escapeText(summary)}`,
       `DESCRIPTION:${escapeText(description)}`,
       'TRANSP:TRANSPARENT',

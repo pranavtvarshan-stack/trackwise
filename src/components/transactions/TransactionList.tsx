@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { DateField } from '../common/DateField';
 import { 
   Search, 
@@ -48,6 +48,8 @@ interface TransactionListProps {
   onOpenCsvModal: () => void;
 }
 
+const ROWS_PER_STEP = 100;
+
 export const TransactionList: React.FC<TransactionListProps> = ({
   onOpenAddModal,
   onEditTransaction,
@@ -63,7 +65,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
     filters, 
     setFilters, 
     resetFilters,
-    deleteTransaction,
+    deleteTransactions,
     addTransaction,
     accounts,
     goals,
@@ -115,6 +117,10 @@ export const TransactionList: React.FC<TransactionListProps> = ({
     return [...new Set(used)].filter((id) => !listed.has(id)).sort();
   }, [transactions, paymentMethods]);
 
+  // A long ledger is drawn a part at a time, so old phones stay quick
+  const [shownRows, setShownRows] = useState(ROWS_PER_STEP);
+  useEffect(() => setShownRows(ROWS_PER_STEP), [filters]);
+
   // Group filtered transactions by date
   const groupedTransactions = useMemo(() => {
     const groups: Record<string, Transaction[]> = {};
@@ -133,6 +139,17 @@ export const TransactionList: React.FC<TransactionListProps> = ({
       dayTotal: roundMoney(items.reduce((sum, tx) => sum + balanceEffect(tx, filters.accountId), 0)),
     }));
   }, [filteredTransactions, filters.accountId, settings.dateFormat]);
+
+  // Whole days only, so that each day's total matches the rows under it
+  const shownGroups = useMemo(() => {
+    let rows = 0;
+    return groupedTransactions.filter((group) => {
+      const fits = rows < shownRows;
+      rows += group.items.length;
+      return fits;
+    });
+  }, [groupedTransactions, shownRows]);
+  const hiddenRows = filteredTransactions.length - shownGroups.reduce((sum, group) => sum + group.items.length, 0);
 
   const money = (n: number) => formatCurrency(n, settings.currency, settings.showDecimals);
   const categoryNames = useMemo(() => new Map(categories.map((c) => [c.id, c.name])), [categories]);
@@ -159,12 +176,6 @@ export const TransactionList: React.FC<TransactionListProps> = ({
       `Added "${tx.title}" again for today, ${formatCurrency(tx.amount, settings.currency, settings.showDecimals)}.` +
         (filters.dateRange === 'last_month' ? ' It is in This Month.' : '')
     );
-  };
-
-  const handleDelete = (id: string, title: string) => {
-    if (confirm(`Are you sure you want to delete "${title}"?`)) {
-      setDeletingId(id);
-    }
   };
 
   const hasAmountRange = filters.minAmount !== undefined || filters.maxAmount !== undefined;
@@ -556,7 +567,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
         </div>
       ) : (
         <div className="space-y-4">
-          {groupedTransactions.map((group) => (
+          {shownGroups.map((group) => (
             <div key={group.date} className="card overflow-hidden">
               {/* Date Group Header */}
               <div className="px-4 py-2.5 bg-muted border-b border-line flex items-center justify-between gap-3 text-xs">
@@ -632,9 +643,9 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                         <div className="hidden sm:flex items-center">
                           <button
                             onClick={() => onDuplicate(copyForToday(tx))}
-                            aria-label={`Duplicate ${tx.title}`}
+                            aria-label={`Copy and edit ${tx.title}`}
                             className="icon-btn hover:text-accent-text"
-                            title="Duplicate for today"
+                            title="Copy and edit"
                           >
                             <Copy size={16} aria-hidden="true" />
                           </button>
@@ -647,7 +658,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                             <Edit3 size={16} aria-hidden="true" />
                           </button>
                           <button
-                            onClick={() => handleDelete(tx.id, tx.title)}
+                            onClick={() => setDeletingId(tx.id)}
                             aria-label={`Delete ${tx.title}`}
                             className="icon-btn hover:text-expense-text"
                             title="Delete"
@@ -710,7 +721,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                             </button>
                             <button onClick={() => onDuplicate(copyForToday(tx))} className="btn btn-secondary px-2 sm:hidden">
                               <Copy size={15} aria-hidden="true" />
-                              Duplicate
+                              Copy and edit
                             </button>
                             {tx.receiptUrl && (
                               <button
@@ -726,7 +737,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                               Edit
                             </button>
                             <button
-                              onClick={() => handleDelete(tx.id, tx.title)}
+                              onClick={() => setDeletingId(tx.id)}
                               className="btn btn-secondary px-2 sm:hidden text-expense-text"
                             >
                               <Trash2 size={15} aria-hidden="true" />
@@ -741,6 +752,11 @@ export const TransactionList: React.FC<TransactionListProps> = ({
               </div>
             </div>
           ))}
+          {hiddenRows > 0 && (
+            <button onClick={() => setShownRows((n) => n + ROWS_PER_STEP)} className="btn btn-secondary w-full">
+              Show more ({hiddenRows} left)
+            </button>
+          )}
         </div>
       )}
 
@@ -749,7 +765,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
           change={(txs) => txs.filter((tx) => tx.id !== deletingId)}
           kinds={['short']}
           onReady={() => {
-            deleteTransaction(deletingId);
+            deleteTransactions(new Set([deletingId])); // offers Undo
             setDeletingId(null);
           }}
           onClose={() => setDeletingId(null)}

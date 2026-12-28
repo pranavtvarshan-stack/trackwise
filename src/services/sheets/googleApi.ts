@@ -1,5 +1,8 @@
 export const TOKEN_EXPIRED = 'TOKEN_EXPIRED';
 export const SHEET_NOT_FOUND = 'SHEET_NOT_FOUND';
+const SHEET_FULL =
+  'Your Google Sheet is full, so new changes are not backed up there. They are still saved on this device. ' +
+  'Download a backup, then delete tabs you added, or empty rows and columns, from the Sheet.';
 
 /** Authenticated Google API call. Throws on any failure, so a failed write is never mistaken for a sync. */
 export async function googleFetch(
@@ -15,7 +18,9 @@ export async function googleFetch(
   if (res.ok) return res;
   if (res.status === 401) throw new Error(TOKEN_EXPIRED);
   if (res.status === 404 && url.startsWith('https://sheets.googleapis.com/')) throw new Error(SHEET_NOT_FOUND);
-  console.error(`[TrackWise Sync] ${what} failed:`, res.status, await res.text().catch(() => ''));
+  const details = await res.text().catch(() => '');
+  console.error(`[TrackWise Sync] ${what} failed:`, res.status, details);
+  if (res.status === 400 && /above the limit of [\d,]+ cells/i.test(details)) throw new Error(SHEET_FULL);
   if (res.status === 403) {
     throw new Error('Google denied access to your Drive. Sign in again and keep the Google Drive permission ticked.');
   }

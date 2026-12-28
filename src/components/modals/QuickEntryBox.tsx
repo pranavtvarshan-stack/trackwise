@@ -66,28 +66,25 @@ export const QuickEntryBox: React.FC<QuickEntryBoxProps> = ({ accountId, autoFoc
   ].filter(Boolean);
 
   return (
-    <div className="p-3.5 rounded-2xl bg-tile-mint space-y-2">
-      <div className="flex items-center justify-between gap-2">
-        <label htmlFor="quick-entry" className="flex items-center gap-1.5 text-sm font-semibold text-fg">
-          <Zap size={15} aria-hidden="true" />
-          Quick entry
-        </label>
-        <button type="button" onClick={paste} className="min-h-[36px] px-2 -mr-1 flex items-center gap-1.5 text-xs font-semibold text-accent-text hover:underline">
-          <ClipboardPaste size={14} aria-hidden="true" />
-          Paste message
+    <div className="group p-2.5 rounded-2xl bg-tile-mint">
+      <div className="flex items-start gap-2">
+        <label htmlFor="quick-entry" className="sr-only">Quick entry</label>
+        <Zap size={16} aria-hidden="true" className="mt-3.5 ml-1 flex-shrink-0 text-accent-text" />
+        <textarea
+          ref={field}
+          id="quick-entry"
+          rows={text.length > 32 ? 3 : 1}
+          value={text}
+          onChange={(e) => read(e.target.value)}
+          aria-describedby="quick-entry-result"
+          placeholder="250 lunch gpay"
+          className={`${FIELD_CLASS} !py-2.5 resize-none`}
+        />
+        <button type="button" onClick={paste} aria-label="Paste message" title="Paste message" className="icon-btn flex-shrink-0 text-accent-text">
+          <ClipboardPaste size={17} aria-hidden="true" />
         </button>
       </div>
-      <textarea
-        ref={field}
-        id="quick-entry"
-        rows={2}
-        value={text}
-        onChange={(e) => read(e.target.value)}
-        aria-describedby="quick-entry-result"
-        placeholder="250 lunch gpay, or paste a bank or UPI SMS"
-        className={`${FIELD_CLASS} resize-none`}
-      />
-      <div id="quick-entry-result" role="status" className="text-xs space-y-1">
+      <div id="quick-entry-result" role="status" className="px-1 text-xs space-y-1 [&>p]:mt-2">
         {message && <p className="font-medium text-warn-text">{message}</p>}
         {entry?.warning && <p className="font-semibold text-warn-text">{entry.warning}</p>}
         {preview && (
@@ -98,7 +95,7 @@ export const QuickEntryBox: React.FC<QuickEntryBoxProps> = ({ accountId, autoFoc
             </span>
           </p>
         )}
-        {!preview && !message && <p className="text-fg-muted">Read on this device only. Nothing is sent anywhere.</p>}
+        {!preview && !message && <p className="hidden group-focus-within:block text-fg-muted">Type a few words, or paste a bank or UPI SMS. It is read on this device only.</p>}
       </div>
     </div>
   );

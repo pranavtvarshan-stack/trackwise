@@ -1,17 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import {
   addDays, addMonths, addYears, endOfWeek, format, isSameMonth, isValid, parseISO, setMonth, startOfMonth, startOfWeek,
 } from 'date-fns';
 import { formatDate } from '../../utils/formatters';
+import { AnchoredPanel } from './AnchoredPanel';
 import { FIELD_CLASS } from './formStyles';
-import { useEscape } from './useEscape';
 
 const iso = (d: Date) => format(d, 'yyyy-MM-dd');
-const WIDTH = 320;
-const HEIGHT = 440; // a little more than it really is
-const GAP = 8;
 const MONTHS = Array.from({ length: 12 }, (_, i) => format(new Date(2026, i, 1), 'MMM'));
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -40,7 +36,6 @@ const Calendar: React.FC<CalendarProps> = ({ label, value, canClear, anchor, onP
   const panel = useRef<HTMLDivElement>(null);
   // The arrow keys move the focus. The month buttons keep it where it is.
   const moveFocus = useRef(true);
-  useEscape(onClose);
 
   useEffect(() => {
     if (!moveFocus.current) return;
@@ -59,16 +54,6 @@ const Calendar: React.FC<CalendarProps> = ({ label, value, canClear, anchor, onP
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
-    e.stopPropagation(); // the app's own shortcuts stay off while the calendar is open
-    if (e.key === 'Tab') {
-      const items = [...panel.current!.querySelectorAll<HTMLElement>('button:not([tabindex="-1"])')];
-      const edge = e.shiftKey ? items[0] : items[items.length - 1];
-      if (document.activeElement === edge) {
-        e.preventDefault();
-        (e.shiftKey ? items[items.length - 1] : items[0]).focus();
-      }
-      return;
-    }
     if (!(e.target as HTMLElement).hasAttribute('data-active')) return;
     const months = view === 'months';
     const moves: Record<string, () => Date> = {
@@ -90,125 +75,100 @@ const Calendar: React.FC<CalendarProps> = ({ label, value, canClear, anchor, onP
   // Always six weeks, so the size does not jump between months
   const weeks = Array.from({ length: 6 }, (_, w) => Array.from({ length: 7 }, (_, d) => addDays(first, w * 7 + d)));
 
-  // Below the field, or above it if there is no room. Never outside the window or under its scrollbar.
-  const below = anchor.bottom + 6;
-  const top = below + HEIGHT + GAP <= window.innerHeight ? below : Math.max(GAP, Math.min(anchor.top - 6, window.innerHeight - GAP) - HEIGHT);
-  const left = Math.max(GAP, Math.min(anchor.left, document.documentElement.clientWidth - WIDTH - GAP));
+  return (
+    <AnchoredPanel ref={panel} label={`Choose ${label.toLowerCase()}`} anchor={anchor} height={440} onClose={onClose} onKeyDown={onKeyDown}>
+      <div className="flex items-center justify-between gap-1 mb-2">
+        <button type="button" onClick={() => step(-1)} aria-label={view === 'days' ? 'Previous month' : 'Previous year'} className="icon-btn">
+          <ChevronLeft size={19} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          onClick={() => show(view === 'days' ? 'months' : 'days')}
+          aria-expanded={view === 'months'}
+          aria-label={view === 'days' ? `${format(active, 'MMMM yyyy')}, choose another month` : `${format(active, 'yyyy')}, back to days`}
+          className="min-h-[44px] px-3 rounded-full flex items-center gap-1.5 text-base font-bold text-fg hover:bg-muted transition-colors"
+        >
+          <span aria-live="polite">{format(active, view === 'days' ? 'MMMM yyyy' : 'yyyy')}</span>
+          <ChevronDown size={16} aria-hidden="true" className={`text-fg-muted transition-transform ${view === 'months' ? 'rotate-180' : ''}`} />
+        </button>
+        <button type="button" onClick={() => step(1)} aria-label={view === 'days' ? 'Next month' : 'Next year'} className="icon-btn">
+          <ChevronRight size={19} aria-hidden="true" />
+        </button>
+      </div>
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[60] max-sm:flex max-sm:items-end max-sm:bg-black/50 animate-scrim"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) {
-          e.preventDefault();
-          onClose();
-        }
-      }}
-    >
-      <div
-        ref={panel}
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Choose ${label.toLowerCase()}`}
-        onKeyDown={onKeyDown}
-        style={{ '--x': `${left}px`, '--y': `${top}px` } as React.CSSProperties}
-        className="w-full max-h-[calc(100dvh-16px)] overflow-y-auto p-4 bg-surface border border-line shadow-overlay rounded-t-3xl animate-sheet sm:absolute sm:left-[var(--x)] sm:top-[var(--y)] sm:w-[320px] sm:rounded-3xl sm:border-line-strong"
-      >
-        <div className="flex items-center justify-between gap-1 mb-2">
-          <button type="button" onClick={() => step(-1)} aria-label={view === 'days' ? 'Previous month' : 'Previous year'} className="icon-btn">
-            <ChevronLeft size={19} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            onClick={() => show(view === 'days' ? 'months' : 'days')}
-            aria-expanded={view === 'months'}
-            aria-label={view === 'days' ? `${format(active, 'MMMM yyyy')}, choose another month` : `${format(active, 'yyyy')}, back to days`}
-            className="min-h-[44px] px-3 rounded-full flex items-center gap-1.5 text-base font-bold text-fg hover:bg-muted transition-colors"
-          >
-            <span aria-live="polite">{format(active, view === 'days' ? 'MMMM yyyy' : 'yyyy')}</span>
-            <ChevronDown size={16} aria-hidden="true" className={`text-fg-muted transition-transform ${view === 'months' ? 'rotate-180' : ''}`} />
-          </button>
-          <button type="button" onClick={() => step(1)} aria-label={view === 'days' ? 'Next month' : 'Next year'} className="icon-btn">
-            <ChevronRight size={19} aria-hidden="true" />
-          </button>
-        </div>
-
-        {view === 'days' ? (
-          <div role="grid" aria-label={format(active, 'MMMM yyyy')}>
-            <div role="row" className="grid grid-cols-7 mb-1">
-              {WEEKDAYS.map((day) => (
-                <span key={day} role="columnheader" aria-label={day} className="py-1 text-center text-xs font-semibold text-fg-muted">
-                  {day.slice(0, 2)}
-                </span>
-              ))}
-            </div>
-            {weeks.map((week) => (
-              <div key={iso(week[0])} role="row" className="grid grid-cols-7">
-                {week.map((day) => {
-                  const key = iso(day);
-                  const isChosen = key === value;
-                  const isActive = key === iso(active);
-                  return (
-                    <span key={key} role="gridcell" aria-selected={isChosen} className="flex justify-center py-0.5">
-                      <button
-                        type="button"
-                        data-active={isActive}
-                        tabIndex={isActive ? 0 : -1}
-                        onClick={() => onPick(key)}
-                        aria-label={`${format(day, 'EEEE, d MMMM yyyy')}${key === today ? ', today' : ''}`}
-                        aria-current={key === today ? 'date' : undefined}
-                        className={`w-full max-w-[44px] h-10 rounded-xl text-sm transition-colors ${
-                          isChosen
-                            ? 'bg-accent text-white font-bold'
-                            : `hover:bg-muted ${isSameMonth(day, active) ? 'text-fg font-medium' : 'text-fg-subtle'} ${
-                                key === today ? 'bg-accent-soft !text-accent-text !font-bold ring-1 ring-inset ring-accent-line' : ''
-                              }`
-                        }`}
-                      >
-                        {format(day, 'd')}
-                      </button>
-                    </span>
-                  );
-                })}
-              </div>
+      {view === 'days' ? (
+        <div role="grid" aria-label={format(active, 'MMMM yyyy')}>
+          <div role="row" className="grid grid-cols-7 mb-1">
+            {WEEKDAYS.map((day) => (
+              <span key={day} role="columnheader" aria-label={day} className="py-1 text-center text-xs font-semibold text-fg-muted">
+                {day.slice(0, 2)}
+              </span>
             ))}
           </div>
-        ) : (
-          <div className="grid grid-cols-3 gap-2 py-2">
-            {MONTHS.map((name, i) => {
-              const isActive = active.getMonth() === i;
-              return (
-                <button
-                  key={name}
-                  type="button"
-                  data-active={isActive}
-                  tabIndex={isActive ? 0 : -1}
-                  aria-pressed={isActive}
-                  onClick={() => {
-                    setActive(setMonth(active, i));
-                    show('days');
-                  }}
-                  className={`h-14 rounded-xl text-sm font-semibold transition-colors ${isActive ? 'bg-accent text-white' : 'text-fg hover:bg-muted'}`}
-                >
-                  {name}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        <div className="mt-2 pt-2 border-t border-line flex items-center justify-between gap-2">
-          {canClear && value ? (
-            <button type="button" onClick={() => onPick('')} className="btn text-fg-muted hover:text-fg hover:bg-muted">Clear</button>
-          ) : (
-            <button type="button" onClick={onClose} className="btn text-fg-muted hover:text-fg hover:bg-muted">Cancel</button>
-          )}
-          <button type="button" onClick={() => onPick(today)} className="btn btn-secondary">Today</button>
+          {weeks.map((week) => (
+            <div key={iso(week[0])} role="row" className="grid grid-cols-7">
+              {week.map((day) => {
+                const key = iso(day);
+                const isChosen = key === value;
+                const isActive = key === iso(active);
+                return (
+                  <span key={key} role="gridcell" aria-selected={isChosen} className="flex justify-center py-0.5">
+                    <button
+                      type="button"
+                      data-active={isActive}
+                      tabIndex={isActive ? 0 : -1}
+                      onClick={() => onPick(key)}
+                      aria-label={`${format(day, 'EEEE, d MMMM yyyy')}${key === today ? ', today' : ''}`}
+                      aria-current={key === today ? 'date' : undefined}
+                      className={`w-full max-w-[44px] h-10 rounded-xl text-sm transition-colors ${
+                        isChosen
+                          ? 'bg-accent text-white font-bold'
+                          : `hover:bg-muted ${isSameMonth(day, active) ? 'text-fg font-medium' : 'text-fg-subtle'} ${
+                              key === today ? 'bg-accent-soft !text-accent-text !font-bold ring-1 ring-inset ring-accent-line' : ''
+                            }`
+                      }`}
+                    >
+                      {format(day, 'd')}
+                    </button>
+                  </span>
+                );
+              })}
+            </div>
+          ))}
         </div>
-        <div className="pb-safe" />
+      ) : (
+        <div className="grid grid-cols-3 gap-2 py-2">
+          {MONTHS.map((name, i) => {
+            const isActive = active.getMonth() === i;
+            return (
+              <button
+                key={name}
+                type="button"
+                data-active={isActive}
+                tabIndex={isActive ? 0 : -1}
+                aria-pressed={isActive}
+                onClick={() => {
+                  setActive(setMonth(active, i));
+                  show('days');
+                }}
+                className={`h-14 rounded-xl text-sm font-semibold transition-colors ${isActive ? 'bg-accent text-white' : 'text-fg hover:bg-muted'}`}
+              >
+                {name}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="mt-2 pt-2 border-t border-line flex items-center justify-between gap-2">
+        {canClear && value ? (
+          <button type="button" onClick={() => onPick('')} className="btn text-fg-muted hover:text-fg hover:bg-muted">Clear</button>
+        ) : (
+          <button type="button" onClick={onClose} className="btn text-fg-muted hover:text-fg hover:bg-muted">Cancel</button>
+        )}
+        <button type="button" onClick={() => onPick(today)} className="btn btn-secondary">Today</button>
       </div>
-    </div>,
-    document.body
+    </AnchoredPanel>
   );
 };
 

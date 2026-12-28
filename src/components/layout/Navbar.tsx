@@ -16,6 +16,7 @@ import {
 import { format } from 'date-fns';
 import { useExpense } from '../../context/ExpenseContext';
 import { Dialog } from '../common/Dialog';
+import { isLive } from '../../utils/recurring';
 
 interface NavbarProps {
   activeTab: string;
@@ -82,7 +83,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab, onOpenA
   const [isMoreOpen, setIsMoreOpen] = useState(false);
 
   const today = format(new Date(), 'yyyy-MM-dd');
-  const dueBillsCount = recurring.filter(r => r.active && r.nextDueDate <= today).length;
+  const dueBillsCount = recurring.filter(r => isLive(r) && r.nextDueDate <= today).length;
   const isMoreActive = MORE_ITEMS.some((item) => item.id === activeTab);
   const railIndex = NAV_ITEMS.findIndex((item) => item.id === activeTab);
   const barIndex = isMoreActive ? MORE_COLUMN : BAR_COLUMNS[BAR_IDS.indexOf(activeTab)] ?? -1;
@@ -196,7 +197,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab, onOpenA
               const Icon = item.icon;
               const isActive = activeTab === item.id;
               return (
-                <li key={item.id}>
+                <li key={item.id} className="last:odd:col-span-2">
                   <button
                     onClick={() => {
                       setActiveTab(item.id);

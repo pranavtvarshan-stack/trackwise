@@ -56,6 +56,9 @@ export const SpendHero: React.FC<SpendHeroProps> = ({ periodLabel, spent, count,
       <span className="relative block w-full">
         {budget ? (
           <>
+            <span className="block mb-1 text-xs font-medium text-hero-muted">
+              {budget.isCap ? "This month's cap" : "This month's budgets"}, all accounts
+            </span>
             <span className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
               <span className="text-lg font-bold text-hero-gold">
                 {money(Math.abs(remaining))} {remaining >= 0 ? 'left' : 'over'}
@@ -69,8 +72,7 @@ export const SpendHero: React.FC<SpendHeroProps> = ({ periodLabel, spent, count,
               />
             </span>
             <span className="block mt-2 text-xs text-hero-muted">
-              {money(safeToSpend(remaining, format(new Date(), 'yyyy-MM-dd')))} safe to spend today ·{' '}
-              {budget.isCap ? "This month's cap" : "This month's budgets"}, all accounts
+              {money(safeToSpend(remaining, format(new Date(), 'yyyy-MM-dd')))} safe to spend today
             </span>
           </>
         ) : (

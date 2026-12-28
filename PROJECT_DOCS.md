@@ -129,10 +129,12 @@ c:\Users\kitch\OneDrive\Documents\Expense Tracker\
     │   │                             #   useTransactionDisplay, CategoryIcon, iconRegistry, ErrorBoundary,
     │   │                             #   CrashRecovery, MethodAccountFields, formStyles, EmptyState,
     │   │                             #   PageSkeleton, ProgressBar, chartTheme, accountTiles,
-    │   │                             #   PendingSettlements, RuleForm, UndoToast
-    │   ├── dashboard/                # OverviewDashboard, SpendHero, StatCard, AccountStrip, BalanceTrend, MonthComparison
+    │   │                             #   PendingSettlements, RuleForm, UndoToast, PeriodBar, MonthPicker,
+    │   │                             #   AnchoredPanel, IconPicker, useConfirm
+    │   ├── dashboard/                # OverviewDashboard, SpendHero, StatCard, AccountStrip, MoneyOwed
     │   ├── goals/                    # GoalsManager, GoalDialogs
     │   ├── layout/                   # Header (sync status, menus), Navbar (icon rail and bottom bar), Brand
+    │   ├── lock/                     # AppLockGate, LockScreen, AppLockSection (settings)
     │   ├── legal/                    # LegalPage (/privacy and /terms), LegalLinks
     │   ├── modals/                   # Transaction, Recurring, Budget, Export, CsvImport, CsvPreviewTable, QuickEntryBox,
     │   │                             #   ShareFields, MonthlySummarySheet
@@ -179,9 +181,10 @@ c:\Users\kitch\OneDrive\Documents\Expense Tracker\
         ├── insights.ts               # Balance trend, month comparison, tags and payees
         ├── loans.ts                  # Money borrowed from people
         ├── monthlySummary.ts         # Figures for the printed summary
+        ├── period.ts                 # The chosen period, or any one month
         ├── quickEntryParser.ts       # Short text and bank messages
         ├── reconcile.ts              # Balance adjustments
-        ├── recurring.ts              # Due dates, logging and skipping cycles
+        ├── recurring.ts              # Due dates, logging and skipping cycles, when an item ends
         ├── shares.ts                 # Splits, own share, money owed by others
         └── storage.ts                # Settings and CSV export
 ```
@@ -305,8 +308,7 @@ Runs on every load and only touches records without an account, so it is safe to
 #### Settings and session: `localStorage`
 | Key | Description |
 | :--- | :--- |
-| `trackwise_settings_v1` | Currency, theme, date format, decimals, and whether amounts are hidden. Each device has its own |
-| `trackwise_theme` | Theme read before React mounts |
+| `trackwise_settings_v1` | Currency, theme, date format, decimals, and whether amounts are hidden. Each device has its own. `index.html` reads the theme from it before React starts |
 | `trackwise_init_<namespace>` | Prevents sample data from being added twice in offline mode |
 | `trackwise_dismiss_ios_tip` | Hides the iOS install tip |
 | `trackwise_auth_user` | Google profile of the open account |
@@ -318,6 +320,10 @@ Runs on every load and only touches records without an account, so it is safe to
 | `trackwise_last_sync` | Time of the last completed sync |
 | `trackwise_custom_google_client_id` | Legacy fallback client ID |
 | `trackwise_adopt_guest` | Set when an offline user signs in, so their offline data moves into the account |
+| `trackwise_app_lock` | App lock: salted PIN hash, when to lock, and the fingerprint credential ID |
+| `trackwise_app_lock_tries` | Wrong PINs in a row, and when the next may be tried |
+| `trackwise_last_backup_<namespace>`, `trackwise_backup_snooze_<namespace>` | Last full backup downloaded here, and when its reminder was put off |
+| `trackwise_sheet_full_seen` | When the "nearly full" warning was last closed |
 | `trackwise_logout_pending` | Sign-out could not reach the server; finished on the next visit. Holds account IDs, or `true` for everyone |
 | `trackwise_oauth_pkce` | PKCE verifier and CSRF state, valid for 10 minutes |
 
@@ -431,7 +437,7 @@ Expenses that use a custom payment method appear in neither view, but are always
 These tabs are created when missing. No existing tab gained, lost or moved a column.
 - **`Rules`**: `ID`, `Pattern`, `Category ID`, `Created At`, `Updated At`, `Is Deleted`, `Rev`.
 - **`Goals`**: one row per savings goal, with the same revision columns.
-- **`Details`**: `ID`, `Kind`, `Record ID`, `Data`, `Updated At`, `Is Deleted`, `Rev`. `Data` is JSON with the newer fields of a transaction (`splits`, `owed`, `settles`, `goalId`, `goalOut`, `loan`), a recurring item (`transferToAccountId`, `skip`) or an account (`creditLimit`, `statementDay`, `dueDay`, `interestRate`). It has its own revision (`extraRev`), so an older app version that edits the record cannot erase these fields.
+- **`Details`**: `ID`, `Kind`, `Record ID`, `Data`, `Updated At`, `Is Deleted`, `Rev`. `Data` is JSON with the newer fields of a transaction (`splits`, `owed`, `settles`, `goalId`, `goalOut`, `loan`), a recurring item (`transferToAccountId`, `skip`, `billDay`, `endDate`, `paymentsLeft`) or an account (`creditLimit`, `statementDay`, `dueDay`, `interestRate`). It has its own revision (`extraRev`), so an older app version that edits the record cannot erase these fields.
 
 Older app versions ignore the three tabs. They skip recurring transfers, and goal contributions within one account, as unreadable rows. They show only the starting amount of a goal, count borrowed money as income and repayments as spending, and show the overall cap as a budget with no known category.
 
@@ -446,9 +452,12 @@ Older app versions ignore the three tabs. They skip recurring transfers, and goa
   - *Total Income Card*: Displays aggregated period income; expands on click in both mobile and desktop views to show an itemized breakdown of every income source.
   - *You Spent Block (`SpendHero`)*: Comes first. Shows the period's expenses and how much is left of this month's budgets across all accounts; expands on click to list every expense item.
   - *Top Category Card*: Highlights the highest spending category; expands on click to show all expenses in that category.
+- **Period**: Ready-made periods, or any month with **Pick a month** (`PeriodBar`, `utils/period.ts`). Home, Ledger and Insights share the choice.
+- **Money Owed**: One line each for what others owe the user and what the user owes, linking to the details in Insights and Accounts.
+- **Charts** are in Insights (`src/components/analytics/`), to keep Home short:
 - **Net Worth Trend**: The total, or one account's balance, at the end of each of the last 12 months. It is worked back from the balance now, so the last point always matches.
-- **This Month vs Last**: The top five categories compared with the same days of last month.
-- **Cash Flow Chart**: Recharts `BarChart` comparing income and expenses across periods.
+- **This Month vs Last**: The top five categories compared with the same days of last month. For a chosen month that is over, both months are compared in full.
+- **Cash Flow Chart**: Recharts `BarChart` comparing income and expenses for the six months up to the chosen one.
 - **Category Spend Distribution**: Recharts `PieChart` / `DonutChart` displaying proportional spend breakdown.
 - **Recent Activity Ledger**: Quick-access list of recent transactions with inline edit/delete controls.
 
@@ -461,8 +470,9 @@ Older app versions ignore the three tabs. They skip recurring transfers, and goa
   - **Category** needs only expenses or only income, and offers the categories that fit.
   - **Add tag** keeps existing tags and skips entries that already have the tag.
   - **Delete** asks first, then offers **Undo** for 10 seconds, also on other pages. Undo restores entries as a newer version, so it works even after the deletion has synced.
+- **Add Form**: Tags, notes, the receipt, borrowed money, goals and sharing with others are under **More details**. It opens by itself when any of them is filled in, and lists them when it is closed.
 - **Quick Entry**: Reads short text (`250 lunch gpay`) or a pasted bank message on the device, and fills in the form for the user to check.
-- **Duplicate and Repeat Today**: Open a filled-in copy, or save one with today's date.
+- **Copy and edit, and Repeat today**: Open a filled-in copy, or save one with today's date.
 - **Splits and Shares**: An expense can be split across categories, and parts of it can be owed by others. Balances use the full amount. Income, spending and budgets use only the user's own share. A payback changes the balance but is not income.
 - **Older Payment Methods**: Payment methods no longer listed in Settings appear in the filter as "older entries".
 - **Tagging & Notes**: Structured metadata tags and notes per transaction.
@@ -480,6 +490,7 @@ Older app versions ignore the three tabs. They skip recurring transfers, and goa
 - **Frequency Scheduling**: Supports `daily`, `weekly`, `monthly`, and `yearly` recurrences with due-date countdowns and header overdue badges.
 - **Logging**: Mark Paid logs one cycle. When several cycles are overdue, the user chooses one or all. Nothing is logged automatically.
 - **Skip**: Moves the due date on by 1 to 99 cycles without logging. The card shows how many were skipped, with Undo. From 3 days before the bill returns, the page offers Keep, Skip more or Pause.
+- **Ends**: An item can end on a date or after a number of payments, such as an EMI. The card shows how many are left and what they add up to. A finished item is kept, but no longer counts in totals, forecasts, reminders or the calendar. Skipping does not use up a payment, so a bill with a set number ends later.
 - **Pause**: Stops a bill until it is resumed. It then starts from its next due date, so the paused months are not overdue.
 - **Not enough money for bills** (`utils/billForecast.ts`, also on the dashboard): follows each account except cards through its recurring items for 30 days, in date order. Goal money is left out, and expected recurring income is counted and mentioned.
 - **Limits**: Reminders appear only while the app is open. Skipping or pausing does not stop a real autopay.
@@ -522,14 +533,23 @@ Borrowing is an income entry with `loan` set to the person's name, and repaying 
 - **Resilient Google Profile Avatars**: Renders user photos with `referrerPolicy="no-referrer"` (preventing Google CDN `403` blocks) and automatic `onError` fallback to an initial badge in `common/AccountAvatar.tsx`.
 - **Accounts** (`AccountMenu.tsx`, `services/savedAccounts.ts`): The profile menu switches between the Google accounts signed in on the device, adds another, and signs out of one or all. Each account keeps its own data, Sheet and session. Switching reloads the page, and other open tabs follow, so nothing of one person can reach another's Sheet. It also works offline. If an account's session has expired, it opens with its local data and offers Reconnect. Settings such as the currency and theme are shared on the device.
 - **Hide Amounts**: The eye button shows `₹••••` in place of amounts. Exports, and amounts being typed or imported, are not masked.
+- **Lock**: The lock button locks the app at once, or sets up the app lock if it is off. On phones it takes the place of the theme button, which is also in Settings.
 - **Navigation**: From 1024 px wide, a floating icon rail lists every page. Below that, a bottom bar holds Home, Ledger, the add button, Budgets and More. **More** opens Accounts, Goals, Subscriptions & Bills, Analytics & Insights, and Settings.
 - **Global Shortcuts**: Keyboard shortcuts (`N` or `Ctrl/Cmd+K`) open the Add Transaction modal from anywhere.
 
 ### 6.7 Data Portability & Settings (`src/components/settings/SettingsView.tsx`, `CsvImportModal.tsx`, `ExportModal.tsx`)
 - **Export**: `.csv` by period, account and type, a one-page monthly summary to print or save as PDF, and a full `.json` backup.
 - **Currency and Dates**: Nine currencies and six date formats. Changing the currency does not convert amounts.
+- **Categories**: For expenses, income or both, with icons chosen from pictures.
+- **Confirmations** use the app's own dialog (`useConfirm`), never the browser's.
 - **Locked Production OAuth Config**: The custom Client ID input is intentionally omitted from Settings UI so users cannot break cloud sync by misconfiguring credentials.
 - **Wipe Data**: Deletes all transactions, budgets, recurring items and goals, on this device and in the Sheet. Accounts and categories are kept, and every opening balance is reset to 0.
+- **App Lock** (`services/appLock.ts`, `components/lock/`): An optional PIN of 4 to 8 digits, with fingerprint or face where the device has it (WebAuthn, checked by the device without a server). It is set per device and covers every account.
+  - It locks when the app is opened, and after the chosen time away. Nothing is loaded before the first unlock. Later locks only hide the app, so a half-filled form is kept.
+  - After 5 wrong PINs each further one means a longer wait, up to 15 minutes. A forgotten PIN can only be solved by erasing the device's data.
+  - It keeps other people out of the app. It does not encrypt the data, so it does not stop someone who can use the browser's developer tools.
+- **Backup Reminder** (`utils/backupReminder.ts`): The dashboard asks for a full backup after 30 days offline or 90 days with Google. Later hides it for a week.
+- **Sheet Size**: Settings shows how much of Google's limit of 10 million cells is used. From 80% a warning appears, and returns a week after it is closed.
 - **Disconnect Google & Clear Local Data**: After confirmation, revokes Google access for every account signed in there, erases every user's TrackWise data in the browser, and reloads all open tabs. The Sheet and receipt files stay in the user's Drive. If Google does not confirm the revocation, the login screen links to the Google permissions page.
 - **Sample Data**: Added only in offline mode, never for a signed-in user.
 
@@ -581,7 +601,7 @@ VITE_GOOGLE_CLIENT_ID=your-google-client-id.apps.googleusercontent.com
 # Client secret (serverless functions only; never commit or expose to the browser)
 GOOGLE_CLIENT_SECRET=
 
-# Support / grievance email on /privacy and /terms (optional; defaults to support@trackwise.app)
+# Support / grievance email on /privacy and /terms (optional; defaults to the address in src/config/appConfig.ts)
 VITE_SUPPORT_EMAIL=
 ```
 
@@ -726,7 +746,7 @@ Structured for zero-configuration continuous deployment on [Vercel](https://verc
 
 ### 8.3 Status Check: December 29, 2026
 - `npm run build` (TypeScript check and Vite build) passes.
-- `npm test` passes: 338 tests covering sign-in sessions, account switching, balances, budgets, splits, goals, funds warnings, bill forecasts, cards, recurring items, quick entry, calendar and summary exports, currencies, transfers, migration, payment method rules, bulk actions and undo, crash backups, CSV import, Sheet reading and writing, merging, and full sync cycles against a fake Google API.
+- `npm test` passes: 367 tests covering when bills end, periods, the app lock, backup reminders, Sheet size, sign-in sessions, account switching, balances, budgets, splits, goals, funds warnings, bill forecasts, cards, recurring items, quick entry, calendar and summary exports, currencies, transfers, migration, payment method rules, bulk actions and undo, crash backups, CSV import, Sheet reading and writing, merging, and full sync cycles against a fake Google API.
 - The main flows were also checked in Microsoft Edge with a simulated Google backend. Sign-in, sync, Drive uploads and token revocation have **not** been tested against real Google services.
 - Offline launch, updating to a new release, bulk move and crash recovery were checked in Microsoft Edge on Windows, not on a phone.
 
@@ -734,8 +754,8 @@ Structured for zero-configuration continuous deployment on [Vercel](https://verc
 
 **Sync**
 - [ ] **Mixed versions:** a device still running the two-wallet version does not understand accounts or transfers. Update every device before adding accounts.
-- [ ] **Newer fields:** update every device before using recurring transfers or goal contributions. An older version skips recurring transfers and does not count money added to goals.
-- [ ] **Bills due on the 29th to 31st:** when logged one at a time, the due date can stay on the shorter month's last day.
+- [ ] **Newer fields:** update every device before using recurring transfers or goal contributions, or an end for a bill. An older version skips recurring transfers, does not count money added to goals, and keeps repeating a bill that has ended.
+- [ ] **Bills that already moved:** bills due on the 29th to 31st no longer move to an earlier day, but one that an earlier version already moved must be corrected once by editing its next due date.
 - [ ] **Sample data from earlier versions:** samples that an earlier version already merged into a user's Sheet are not removed automatically.
 
 **Launch requirements**

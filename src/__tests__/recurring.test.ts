@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { RecurringTransaction } from '../types';
 import { computeAccountBalances, computeTotals, deleteAccountAndReassign } from '../utils/accounts';
-import { advanceDate, canLog, currentSkip, dueDates, isRestarting, logCycles, monthlyAmount, resumeChanges, skipChanges } from '../utils/recurring';
+import {
+  billDayOf, canLog, currentSkip, dueAfter, dueDates, isRestarting, logCycles, monthlyAmount, resumeChanges, skipChanges, undoSkipChanges,
+} from '../utils/recurring';
 import { createBackup, restoreBackup } from '../utils/backup';
 import { DEFAULT_USER_SETTINGS } from '../utils/storage';
 import { mergeDatasets } from '../services/sheets/merge';
@@ -32,7 +34,47 @@ describe('due dates', () => {
   });
   it('does not drift at the end of a month while catching up', () => {
     expect(dueDates(rec({ nextDueDate: '2026-01-31' }), '2026-04-01')).toEqual(['2026-01-31', '2026-02-28', '2026-03-31']);
-    expect(advanceDate('2024-02-29', 'yearly')).toBe('2025-02-28');
+    expect(dueAfter(rec({ nextDueDate: '2024-02-29', frequency: 'yearly' }), 1)).toBe('2025-02-28');
+  });
+  it('does not drift when paid one month at a time', () => {
+    let item = rec({ nextDueDate: '2027-01-31' });
+    const dates: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      item = logCycles(item, 'one', '2027-12-31', NOW, id).item;
+      dates.push(item.nextDueDate);
+    }
+    expect(dates).toEqual(['2027-02-28', '2027-03-31', '2027-04-30', '2027-05-31', '2027-06-30']);
+    expect(item.billDay).toBe(31);
+    item = logCycles(item, 'one', '2027-12-31', NOW, id).item;
+    expect(item).toMatchObject({ nextDueDate: '2027-07-31' });
+    expect(item.billDay).toBeUndefined();
+  });
+  it('keeps the 29th, the 30th and a leap day', () => {
+    const next = (o: Partial<RecurringTransaction>) => {
+      const once = logCycles(rec(o), 'one', '2030-01-01', NOW, id).item;
+      return [once.nextDueDate, dueAfter(once, 1)];
+    };
+    expect(next({ nextDueDate: '2027-01-29' })).toEqual(['2027-02-28', '2027-03-29']);
+    expect(next({ nextDueDate: '2027-01-30' })).toEqual(['2027-02-28', '2027-03-30']);
+    expect(next({ nextDueDate: '2027-02-28' })).toEqual(['2027-03-28', '2027-04-28']);
+    const leap = rec({ nextDueDate: '2027-02-28', frequency: 'yearly', billDay: 29 });
+    expect(dueAfter(leap, 1)).toBe('2028-02-29');
+  });
+  it('forgets the old day when the date was changed in the Sheet or by an older version', () => {
+    expect(billDayOf(rec({ nextDueDate: '2027-03-15', billDay: 31 }))).toBe(15);
+    expect(billDayOf(rec({ nextDueDate: '2027-02-28', billDay: 31 }))).toBe(31);
+    expect(billDayOf(rec({ nextDueDate: '2027-02-28', billDay: 31, frequency: 'weekly' }))).toBe(28);
+  });
+  it('keeps the day through skipping, undoing and resuming', () => {
+    const feb = rec({ nextDueDate: '2027-02-28', billDay: 31 });
+    const once = { ...feb, ...skipChanges(feb, 1) };
+    expect(once.nextDueDate).toBe('2027-03-31');
+    const twice = { ...once, ...skipChanges(once, 1) };
+    expect(twice).toMatchObject({ nextDueDate: '2027-04-30', billDay: 31, skip: { from: '2027-02-28', cycles: 2 } });
+    expect(undoSkipChanges(twice)).toEqual({ nextDueDate: '2027-02-28', billDay: 31, skip: undefined });
+    const plain = rec({ nextDueDate: '2027-02-28' });
+    expect(undoSkipChanges({ ...plain, ...skipChanges(plain, 1) })).toEqual({ nextDueDate: '2027-02-28', billDay: undefined, skip: undefined });
+    expect(resumeChanges({ ...feb, active: false }, '2027-04-10')).toMatchObject({ nextDueDate: '2027-04-30', billDay: 31 });
   });
   it('gives a monthly average', () => {
     expect(monthlyAmount(rec({ frequency: 'yearly', amount: 1200 }))).toBe(100);

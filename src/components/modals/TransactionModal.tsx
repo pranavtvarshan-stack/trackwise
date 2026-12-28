@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { DateField } from '../common/DateField';
-import { X, Upload, Trash2, Plus, Tag as TagIcon } from 'lucide-react';
+import { ChevronDown, X, Upload, Trash2, Tag as TagIcon } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
 import { optionDot } from '../common/optionDot';
 import { PaymentMethod, Transaction, TransactionType } from '../../types';
@@ -65,6 +65,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const [receiptUrl, setReceiptUrl] = useState<string | undefined>(undefined);
   const [tags, setTags] = useState<string[]>([]);
   const [tagInput, setTagInput] = useState('');
+  const [showMore, setShowMore] = useState(false);
   const [error, setError] = useState('');
 
   // Filter categories by selected type
@@ -151,6 +152,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     setNotes(source.notes ?? '');
     setReceiptUrl(source.receiptUrl);
     setTags(source.tags ?? []);
+    setShowMore(
+      Boolean(
+        source.owed?.length || source.loan || (source.goalId && nextType === 'expense') || source.tags?.length || source.notes || source.receiptUrl
+      )
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [transactionToEdit, draft, isOpen]);
 
@@ -172,6 +178,21 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const ownPayment = transactionToEdit?.type === 'expense' && transactionToEdit.goalId === goalId ? ownAmount(transactionToEdit) : 0;
   const inGoal = goal ? roundMoney((goalFunds.get(goal.id)?.saved ?? 0) + ownPayment) : 0;
   const payingGoals = goals.filter((g) => g.id === goalId || (goalFunds.get(g.id)?.saved ?? 0) > 0);
+
+  /** Shown on the closed section, so that nothing filled in is forgotten. */
+  const filledIn = [
+    type === 'expense' && owedRows.length > 0 && 'Split with others',
+    type !== 'transfer' && loan.trim() && (type === 'income' ? `Borrowed from ${loan.trim()}` : `Repaid to ${loan.trim()}`),
+    type === 'expense' && goal && `Paid from ${goal.name}`,
+    tags.length > 0 && `${tags.length} tag${tags.length === 1 ? '' : 's'}`,
+    notes.trim() && 'Notes',
+    receiptUrl && 'Receipt',
+  ].filter(Boolean);
+  const moreHint = [
+    { expense: 'Split with others, ', income: 'Borrowed money, ', transfer: '' }[type],
+    type === 'expense' && payingGoals.length > 0 ? 'pay from a goal, ' : '',
+    type === 'transfer' ? 'Tags, notes, receipt' : 'tags, notes, receipt',
+  ].join('');
 
   const fillFrom = (entry: QuickEntry) => {
     setError('');
@@ -262,10 +283,12 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     }
     const owed = type === 'expense' ? owedRows.map((r) => ({ id: r.id, person: r.person.trim(), amount: roundMoney(parseFloat(r.amount)) })) : [];
     if (owed.some((s) => !s.person || !(s.amount > 0))) {
+      setShowMore(true);
       setError('Give each person who owes you a name and an amount above 0.');
       return;
     }
     if (rowTotal(owedRows) > numAmount && owed.length > 0) {
+      setShowMore(true);
       setError('Others cannot owe you more than the full amount.');
       return;
     }
@@ -329,7 +352,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
         {/* The fields scroll. The buttons below stay in view. */}
         <form onSubmit={handleSubmit} className="flex-1 min-h-0 flex flex-col">
-          <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-5">
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-4 sm:space-y-5">
           {error && (
             <div role="alert" className="p-3 text-sm text-expense-text bg-expense-soft border border-expense-line rounded-xl">
               {error}
@@ -382,8 +405,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             </div>
           </div>
 
-          {/* Amount & Title */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {/* Amount and date */}
+          <div className="grid grid-cols-1 min-[375px]:grid-cols-2 gap-3 sm:gap-4">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
                 Amount ({settings.currency.symbol}) *
@@ -470,34 +493,6 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             </div>
           )}
 
-          {type === 'expense' && (
-            <div>
-              <label className="flex items-center gap-2 min-h-[28px] text-xs font-semibold text-fg cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={owedRows.length > 0}
-                  onChange={(e) => setOwedRows(e.target.checked ? [{ id: newShareId(), person: '', amount: '' }] : [])}
-                  className="w-4 h-4 accent-accent"
-                />
-                Split with others who will pay me back
-              </label>
-              {owedRows.length > 0 && (
-                <div className="mt-2">
-                  <OwedFields
-                    rows={owedRows}
-                    total={parseFloat(amount) || 0}
-                    paid={paidBack}
-                    newId={newShareId}
-                    onChange={(rows) => {
-                      setOwedRows(rows);
-                      setError('');
-                    }}
-                  />
-                </div>
-              )}
-            </div>
-          )}
-
           {/* Accounts */}
           {type === 'transfer' ? (
             <div>
@@ -537,140 +532,193 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             />
           )}
 
-          {(type === 'income' || (type === 'expense' && loan)) && (
-            <div>
-              <label htmlFor="tx-loan" className={LABEL_CLASS}>{type === 'income' ? 'Borrowed from (optional)' : 'Repaid to'}</label>
-              <input
-                id="tx-loan"
-                maxLength={60}
-                value={loan}
-                onChange={(e) => setLoan(e.target.value)}
-                placeholder="Only if you have to give it back"
-                autoComplete="off"
-                className={FIELD_CLASS}
-              />
-              {loan.trim() && (
-                <p className="mt-1.5 text-xs text-fg-muted">
-                  {type === 'income' ? `Not counted as income. The app shows that you owe ${loan.trim()}.` : 'Not counted as spending.'}
-                </p>
-              )}
-            </div>
-          )}
+          {/* What most entries do not need */}
+          <div className="border-t border-line pt-2">
+            <button
+              type="button"
+              onClick={() => setShowMore(!showMore)}
+              aria-expanded={showMore}
+              aria-controls="tx-more"
+              className="w-full min-h-[44px] flex items-center justify-between gap-3 text-left rounded-xl"
+            >
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold text-fg">More details</span>
+                {!showMore && (
+                  <span className={`block text-xs truncate ${filledIn.length > 0 ? 'font-semibold text-accent-text' : 'text-fg-muted'}`}>
+                    {filledIn.length > 0 ? filledIn.join(', ') : moreHint}
+                  </span>
+                )}
+              </span>
+              <ChevronDown size={18} aria-hidden="true" className={`flex-shrink-0 text-fg-muted transition-transform ${showMore ? 'rotate-180' : ''}`} />
+            </button>
+          </div>
 
-          {type === 'expense' && payingGoals.length > 0 && (
-            <div>
-              <label htmlFor="tx-goal" className={LABEL_CLASS}>Pay from goal (optional)</label>
-              <select id="tx-goal" value={goalId} onChange={(e) => setGoalId(e.target.value)} className={FIELD_CLASS}>
-                <option value="">No, use regular money</option>
-                {payingGoals.map((g) => (
-                  <option key={g.id} value={g.id}>{g.name}</option>
-                ))}
-              </select>
-              {goal && (
-                <p className="mt-1.5 text-xs text-fg-muted">
-                  {formatCurrency(inGoal, settings.currency, settings.showDecimals)} is saved for {goal.name}.
-                  {(parseFloat(amount) || 0) - rowTotal(owedRows) > inGoal && ' The rest comes from your regular money.'}
-                </p>
-              )}
-            </div>
-          )}
+          {showMore && (
+            <div id="tx-more" className="space-y-5">
+            {type === 'expense' && (
+              <div>
+                <label className="flex items-center gap-2 min-h-[28px] text-xs font-semibold text-fg cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={owedRows.length > 0}
+                    onChange={(e) => setOwedRows(e.target.checked ? [{ id: newShareId(), person: '', amount: '' }] : [])}
+                    className="w-4 h-4 accent-accent"
+                  />
+                  Split with others who will pay me back
+                </label>
+                {owedRows.length > 0 && (
+                  <div className="mt-2">
+                    <OwedFields
+                      rows={owedRows}
+                      total={parseFloat(amount) || 0}
+                      paid={paidBack}
+                      newId={newShareId}
+                      onChange={(rows) => {
+                        setOwedRows(rows);
+                        setError('');
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
 
-          {/* Tags */}
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
-              Tags
-            </label>
-            <div className="flex flex-wrap gap-1.5 mb-2">
-              {tags.map((tag) => (
-                <span
-                  key={tag}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 bg-muted text-fg text-xs font-medium rounded-full"
-                >
-                  <TagIcon size={12} className="text-fg-subtle" />
-                  {tag}
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveTag(tag)}
-                    aria-label={`Remove tag ${tag}`}
-                    className="hover:text-expense-text px-1.5 -mr-1.5"
+            {(type === 'income' || (type === 'expense' && loan)) && (
+              <div>
+                <label htmlFor="tx-loan" className={LABEL_CLASS}>{type === 'income' ? 'Borrowed from (optional)' : 'Repaid to'}</label>
+                <input
+                  id="tx-loan"
+                  maxLength={60}
+                  value={loan}
+                  onChange={(e) => setLoan(e.target.value)}
+                  placeholder="Only if you have to give it back"
+                  autoComplete="off"
+                  className={FIELD_CLASS}
+                />
+                {loan.trim() && (
+                  <p className="mt-1.5 text-xs text-fg-muted">
+                    {type === 'income' ? `Not counted as income. The app shows that you owe ${loan.trim()}.` : 'Not counted as spending.'}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {type === 'expense' && payingGoals.length > 0 && (
+              <div>
+                <label htmlFor="tx-goal" className={LABEL_CLASS}>Pay from goal (optional)</label>
+                <select id="tx-goal" value={goalId} onChange={(e) => setGoalId(e.target.value)} className={FIELD_CLASS}>
+                  <option value="">No, use regular money</option>
+                  {payingGoals.map((g) => (
+                    <option key={g.id} value={g.id}>{g.name}</option>
+                  ))}
+                </select>
+                {goal && (
+                  <p className="mt-1.5 text-xs text-fg-muted">
+                    {formatCurrency(inGoal, settings.currency, settings.showDecimals)} is saved for {goal.name}.
+                    {(parseFloat(amount) || 0) - rowTotal(owedRows) > inGoal && ' The rest comes from your regular money.'}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Tags */}
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
+                Tags
+              </label>
+              <div className="flex flex-wrap gap-1.5 mb-2">
+                {tags.map((tag) => (
+                  <span
+                    key={tag}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 bg-muted text-fg text-xs font-medium rounded-full"
                   >
-                    ×
-                  </button>
-                </span>
-              ))}
-            </div>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                placeholder="Add a tag and press Add"
-                value={tagInput}
-                onChange={(e) => setTagInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleAddTag();
-                  }
-                }}
-                className="flex-1 min-w-0 min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
-              />
-              <button
-                type="button"
-                onClick={handleAddTag}
-                className="btn btn-secondary min-h-[44px]"
-              >
-                Add
-              </button>
-            </div>
-          </div>
-
-          {/* Notes */}
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
-              Notes (Optional)
-            </label>
-            <textarea
-              rows={2}
-              placeholder="Add details, receipt items, or comments..."
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
-            />
-          </div>
-
-          {/* Receipt Attachment */}
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
-              Receipt / Bill Image (Optional)
-            </label>
-            {receiptUrl ? (
-              <div className="relative inline-block border border-line rounded-xl overflow-hidden p-1 bg-muted group">
-                <img
-                  src={receiptUrl}
-                  alt="Receipt Preview"
-                  className="w-32 h-24 object-cover rounded-lg"
+                    <TagIcon size={12} className="text-fg-subtle" />
+                    {tag}
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveTag(tag)}
+                      aria-label={`Remove tag ${tag}`}
+                      className="hover:text-expense-text px-1.5 -mr-1.5"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  placeholder="Add a tag and press Add"
+                  value={tagInput}
+                  onChange={(e) => setTagInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddTag();
+                    }
+                  }}
+                  className="flex-1 min-w-0 min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
                 />
                 <button
                   type="button"
-                  onClick={() => setReceiptUrl(undefined)}
-                  className="absolute top-2 right-2 p-1.5 bg-expense text-white rounded-lg opacity-90 hover:opacity-100 shadow transition-colors"
-                  title="Remove receipt"
+                  onClick={handleAddTag}
+                  className="btn btn-secondary min-h-[44px]"
                 >
-                  <Trash2 size={14} />
+                  Add
                 </button>
               </div>
-            ) : (
-              <label className="flex flex-col items-center justify-center p-4 border-2 border-dashed border-line rounded-xl hover:border-accent cursor-pointer bg-muted hover:bg-accent-soft transition-colors">
-                <Upload size={20} className="text-fg-subtle mb-1" />
-                <span className="text-xs text-fg-muted font-medium">Click to upload receipt photo (Max 2MB)</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handleFileUpload}
-                  className="hidden"
-                />
+            </div>
+
+            {/* Notes */}
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
+                Notes (Optional)
               </label>
-            )}
-          </div>
+              <textarea
+                rows={2}
+                placeholder="Add details, receipt items, or comments..."
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
+              />
+            </div>
+
+            {/* Receipt Attachment */}
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
+                Receipt / Bill Image (Optional)
+              </label>
+              {receiptUrl ? (
+                <div className="relative inline-block border border-line rounded-xl overflow-hidden p-1 bg-muted group">
+                  <img
+                    src={receiptUrl}
+                    alt="Receipt Preview"
+                    className="w-32 h-24 object-cover rounded-lg"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setReceiptUrl(undefined)}
+                    className="absolute top-2 right-2 p-1.5 bg-expense text-white rounded-lg opacity-90 hover:opacity-100 shadow transition-colors"
+                    title="Remove receipt"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              ) : (
+                <label className="flex flex-col items-center justify-center p-4 border-2 border-dashed border-line rounded-xl hover:border-accent cursor-pointer bg-muted hover:bg-accent-soft transition-colors">
+                  <Upload size={20} className="text-fg-subtle mb-1" />
+                  <span className="text-xs text-fg-muted font-medium">Click to upload receipt photo (Max 2MB)</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleFileUpload}
+                    className="hidden"
+                  />
+                </label>
+              )}
+            </div>
+            </div>
+          )}
 
           </div>
 

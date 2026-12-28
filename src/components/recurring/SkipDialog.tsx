@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { format } from 'date-fns';
 import { RecurringTransaction } from '../../types';
 import { formatDate } from '../../utils/formatters';
-import { skipChanges } from '../../utils/recurring';
+import { isFinished, skipChanges } from '../../utils/recurring';
 import { Dialog } from '../common/Dialog';
 import { FIELD_CLASS, LABEL_CLASS } from '../common/formStyles';
 
@@ -20,6 +20,7 @@ export const SkipDialog: React.FC<SkipDialogProps> = ({ item, onSkip, onClose })
   const cycles = Number(text);
   const isValid = Number.isInteger(cycles) && cycles >= 1 && cycles <= MAX_SKIP;
   const next = isValid ? skipChanges(item, cycles).nextDueDate : '';
+  const endsHere = isValid && isFinished({ ...item, nextDueDate: next });
   const unit = UNITS[item.frequency];
 
   return (
@@ -63,6 +64,8 @@ export const SkipDialog: React.FC<SkipDialogProps> = ({ item, onSkip, onClose })
         <p role="status" className="p-3 rounded-xl bg-muted text-sm text-fg">
           {!isValid ? (
             `Enter a number from 1 to ${MAX_SKIP}.`
+          ) : endsHere ? (
+            'That is past its end date, so there will be no more payments.'
           ) : (
             <>
               Next due on <strong>{formatDate(next)}</strong>.{' '}
@@ -70,6 +73,9 @@ export const SkipDialog: React.FC<SkipDialogProps> = ({ item, onSkip, onClose })
             </>
           )}
         </p>
+        {item.paymentsLeft !== undefined && (
+          <p className="text-xs text-fg-muted">The {item.paymentsLeft} payments left stay the same, so it ends later.</p>
+        )}
         <p className="text-xs text-fg-muted">
           Nothing is logged. This does not stop a real autopay, so cancel that with your bank or the company.
         </p>

@@ -15,7 +15,10 @@ import {
 } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
 import { RecurringTransaction } from '../../types';
-import { canLog, currentSkip, dueDates, isRestarting, logCycles, monthlyAmount, resumeChanges, skipChanges } from '../../utils/recurring';
+import {
+  canLog, currentSkip, dueDates, isFinished, isLive, isRestarting, logCycles, monthlyAmount, remainingPayments, resumeChanges, skipChanges, undoSkipChanges,
+} from '../../utils/recurring';
+import { useConfirm } from '../common/useConfirm';
 import { buildBillsCalendar, calendarBills } from '../../utils/ics';
 import { formatCurrency, formatCurrencyExact, formatDate, formatDateDisplay } from '../../utils/formatters';
 import { CategoryIcon } from '../common/CategoryIcon';
@@ -54,6 +57,7 @@ export const RecurringManager: React.FC<RecurringManagerProps> = ({ onOpenDraft 
   const [processMessage, setProcessMessage] = useState<string | null>(null);
 
   const messageTimer = useRef<number>();
+  const { ask, dialog } = useConfirm();
 
   const categoryMap = useMemo(() => {
     return new Map(categories.map((c) => [c.id, c]));
@@ -64,7 +68,7 @@ export const RecurringManager: React.FC<RecurringManagerProps> = ({ onOpenDraft 
   const todayStr = format(new Date(), 'yyyy-MM-dd');
 
   const monthlyTotal = (type: RecurringTransaction['type']) =>
-    recurring.filter((r) => r.active && r.type === type).reduce((sum, r) => sum + monthlyAmount(r), 0);
+    recurring.filter((r) => isLive(r) && r.type === type).reduce((sum, r) => sum + monthlyAmount(r), 0);
   const monthlyRecurringExpense = monthlyTotal('expense');
   const monthlyRecurringIncome = monthlyTotal('income');
   const monthlyTransfers = monthlyTotal('transfer');
@@ -101,12 +105,16 @@ export const RecurringManager: React.FC<RecurringManagerProps> = ({ onOpenDraft 
     const changes = skipChanges(item, cycles);
     updateRecurring(item.id, changes);
     setSkipping(null);
-    announce(`Skipped ${cycles} cycle${cycles === 1 ? '' : 's'} of ${item.title}. Next due ${formatDate(changes.nextDueDate)}.`);
+    const isOver = isFinished({ ...item, ...changes });
+    announce(
+      `Skipped ${cycles} cycle${cycles === 1 ? '' : 's'} of ${item.title}. ${isOver ? 'It is finished.' : `Next due ${formatDate(changes.nextDueDate)}.`}`
+    );
   };
 
   const undoSkip = (item: RecurringTransaction) => {
-    updateRecurring(item.id, { nextDueDate: item.skip!.from, skip: undefined });
-    announce(`${item.title} is due on ${formatDate(item.skip!.from)} again.`);
+    const changes = undoSkipChanges(item);
+    updateRecurring(item.id, changes);
+    announce(`${item.title} is due on ${formatDate(changes.nextDueDate)} again.`);
   };
 
   const pause = (item: RecurringTransaction) => {
@@ -117,7 +125,11 @@ export const RecurringManager: React.FC<RecurringManagerProps> = ({ onOpenDraft 
   const resume = (item: RecurringTransaction) => {
     const changes = resumeChanges(item, todayStr);
     updateRecurring(item.id, changes);
-    announce(`${item.title} starts again. Next due ${formatDate(changes.nextDueDate)}.`);
+    announce(
+      isFinished({ ...item, ...changes })
+        ? `${item.title} ended while it was paused. Edit it to change when it ends.`
+        : `${item.title} starts again. Next due ${formatDate(changes.nextDueDate)}.`
+    );
   };
 
   const exportCalendar = () => {
@@ -146,9 +158,11 @@ export const RecurringManager: React.FC<RecurringManagerProps> = ({ onOpenDraft 
   };
 
   const handleDelete = (id: string, title: string) => {
-    if (confirm(`Delete recurring item "${title}"?`)) {
-      deleteRecurring(id);
-    }
+    ask({
+      title: 'Delete recurring item?',
+      message: `"${title}" will stop here. Payments you already logged stay in the ledger.`,
+      onConfirm: () => deleteRecurring(id),
+    });
   };
 
   const handleEdit = (item: RecurringTransaction) => {
@@ -158,6 +172,7 @@ export const RecurringManager: React.FC<RecurringManagerProps> = ({ onOpenDraft 
 
   return (
     <div className="space-y-6">
+      {dialog}
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -275,7 +290,7 @@ export const RecurringManager: React.FC<RecurringManagerProps> = ({ onOpenDraft 
             <span>{dueItems.length} Due</span>
           </div>
           <div className="mt-2 text-xs text-fg-muted font-medium">
-            {recurring.filter((r) => r.active).length} active recurring items
+            {recurring.filter(isLive).length} active recurring items
           </div>
         </div>
       </div>
@@ -326,11 +341,13 @@ export const RecurringManager: React.FC<RecurringManagerProps> = ({ onOpenDraft 
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {recurring.map((item) => {
+          {[...recurring].sort((a, b) => Number(isFinished(a)) - Number(isFinished(b))).map((item) => {
             const cat = categoryMap.get(item.categoryId);
             const isTransfer = item.type === 'transfer';
             const isExpense = item.type === 'expense';
             const dates = dueDates(item, todayStr);
+            const isOver = isFinished(item);
+            const left = remainingPayments(item);
             const color = isTransfer ? '#64748b' : cat?.color || '#6366f1';
             const diffDays = differenceInCalendarDays(parseISO(item.nextDueDate), new Date());
 
@@ -358,7 +375,13 @@ export const RecurringManager: React.FC<RecurringManagerProps> = ({ onOpenDraft 
               );
             }
 
-            if (!item.active) {
+            if (isOver) {
+              dueBadge = (
+                <span className="text-xs text-income-text font-semibold bg-income-soft px-2 py-0.5 rounded-md">
+                  {skipped ? 'Skipped to the end' : 'Finished'}
+                </span>
+              );
+            } else if (!item.active) {
               dueBadge = <span className="text-xs text-fg-muted font-medium">Paused</span>;
             } else if (diffDays < 0) {
               dueBadge = (
@@ -379,7 +402,7 @@ export const RecurringManager: React.FC<RecurringManagerProps> = ({ onOpenDraft 
             return (
               <div
                 key={item.id}
-                className={`card p-5 ${item.active ? '' : '!bg-muted'}`}
+                className={`card p-5 ${item.active && !isOver ? '' : '!bg-muted'}`}
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3">
@@ -429,6 +452,7 @@ export const RecurringManager: React.FC<RecurringManagerProps> = ({ onOpenDraft 
                       onClick={() => handleEdit(item)}
                       className="icon-btn hover:text-accent-text"
                       title="Edit"
+                      aria-label={`Edit ${item.title}`}
                     >
                       <Edit3 size={15} />
                     </button>
@@ -436,13 +460,27 @@ export const RecurringManager: React.FC<RecurringManagerProps> = ({ onOpenDraft 
                       onClick={() => handleDelete(item.id, item.title)}
                       className="icon-btn hover:text-expense-text"
                       title="Delete"
+                      aria-label={`Delete ${item.title}`}
                     >
                       <Trash2 size={15} />
                     </button>
                   </div>
                 </div>
 
-                {!item.active && (
+                {left && (
+                  <p className="mt-2 text-xs text-fg-muted">
+                    <span className="font-semibold text-fg">{left.count} payment{left.count === 1 ? '' : 's'} left</span>, last on {formatDate(left.last)}.{' '}
+                    {formatCurrency(left.count * item.amount, settings.currency, settings.showDecimals)} to go.
+                  </p>
+                )}
+
+                {isOver && skipped && (
+                  <button onClick={() => undoSkip(item)} aria-label={`Undo skipping ${item.title}`} className="btn btn-secondary w-full mt-3">
+                    Undo skip
+                  </button>
+                )}
+
+                {!item.active && !isOver && (
                   <button
                     onClick={() => resume(item)}
                     aria-label={`Resume ${item.title}`}
@@ -453,7 +491,7 @@ export const RecurringManager: React.FC<RecurringManagerProps> = ({ onOpenDraft 
                   </button>
                 )}
 
-                {item.active && (
+                {item.active && !isOver && (
                   <div className="mt-3 grid grid-cols-2 sm:grid-cols-[1fr_auto_auto] gap-2">
                     <button
                       onClick={() => (dates.length > 1 ? setCatchUp([{ item, dates }]) : log([{ item }], 'one'))}

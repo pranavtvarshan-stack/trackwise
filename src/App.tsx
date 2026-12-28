@@ -17,6 +17,7 @@ import { ExportModal } from './components/modals/ExportModal';
 import { AccountManager } from './components/accounts/AccountManager';
 import { LegalLinks } from './components/legal/LegalLinks';
 import { LEGAL_PATHS, LegalPage } from './components/legal/LegalPage';
+import { AppLockGate } from './components/lock/AppLockGate';
 import { UndoToast } from './components/common/UndoToast';
 import { Notice } from './components/common/Notice';
 import { PageSkeleton } from './components/common/PageSkeleton';
@@ -386,11 +387,13 @@ export function App() {
   if (legalPage) return <LegalPage page={legalPage} />;
 
   return (
-    <GoogleAuthProvider>
-      <ExpenseProvider>
-        <MainApp />
-      </ExpenseProvider>
-    </GoogleAuthProvider>
+    <AppLockGate>
+      <GoogleAuthProvider>
+        <ExpenseProvider>
+          <MainApp />
+        </ExpenseProvider>
+      </GoogleAuthProvider>
+    </AppLockGate>
   );
 }
 

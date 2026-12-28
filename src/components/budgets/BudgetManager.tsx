@@ -15,6 +15,7 @@ import { daysLeftInMonth, monthBudget, monthSpending, safeToSpend } from '../../
 import { CategoryIcon } from '../common/CategoryIcon';
 import { EmptyState } from '../common/EmptyState';
 import { ProgressBar } from '../common/ProgressBar';
+import { useConfirm } from '../common/useConfirm';
 import { addMonths, format, parseISO } from 'date-fns';
 import { BudgetModal } from '../modals/BudgetModal';
 
@@ -70,6 +71,7 @@ export const BudgetManager: React.FC = () => {
   const capUsed = overallBudget ? Math.round((spending.total / overallBudget.monthlyLimit) * 100) : 0;
   const overCount = budgetStats.filter((b) => b.isOver).length + (capUsed >= 100 ? 1 : 0);
   const [isCapOpen, setIsCapOpen] = useState(false);
+  const { ask, dialog } = useConfirm();
 
   const handleEdit = (budget: Budget) => {
     setBudgetToEdit(budget);
@@ -77,13 +79,17 @@ export const BudgetManager: React.FC = () => {
   };
 
   const handleDelete = (id: string, categoryName: string) => {
-    if (confirm(`Remove the budget limit for ${categoryName}?`)) {
-      deleteBudget(id);
-    }
+    ask({
+      title: 'Remove budget?',
+      message: `Remove the budget limit for ${categoryName}? Your transactions are not affected.`,
+      confirmLabel: 'Remove',
+      onConfirm: () => deleteBudget(id),
+    });
   };
 
   return (
     <div className="space-y-6">
+      {dialog}
       {/* Top Header & Overview Cards */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>

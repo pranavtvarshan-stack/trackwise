@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Download, Trash2 } from 'lucide-react';
 import { clearDataAfterCrash } from '../../services/disconnect';
 import { downloadEmergencyBackup } from '../../utils/backup';
+import { useConfirm } from './useConfirm';
 
 /**
  * Backup and reset for the crash screen. It reads storage directly and uses no app
@@ -12,6 +13,7 @@ export const CrashRecovery: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { ask, dialog } = useConfirm();
 
   const run = async (task: () => Promise<void>, failure: string) => {
     setBusy(true);
@@ -36,11 +38,15 @@ export const CrashRecovery: React.FC = () => {
     }, 'The backup could not be created. Close other TrackWise tabs, reload the page and try again.');
 
   const erase = () => {
-    const question = saved
+    const message = saved
       ? 'Erase all TrackWise data on this device? Make sure you can open the backup file first.'
       : 'You have not downloaded a backup. Erase all TrackWise data on this device anyway?';
-    if (!window.confirm(question)) return;
-    void run(clearDataAfterCrash, 'The data could not be erased. Close other TrackWise tabs and try again.');
+    ask({
+      title: 'Erase all data?',
+      message,
+      confirmLabel: 'Erase',
+      onConfirm: () => void run(clearDataAfterCrash, 'The data could not be erased. Close other TrackWise tabs and try again.'),
+    });
   };
 
   if (!isOpen) {
@@ -57,6 +63,7 @@ export const CrashRecovery: React.FC = () => {
 
   return (
     <div className="w-full text-left border border-line rounded-xl p-4 space-y-3">
+      {dialog}
       <p className="text-xs text-fg-muted">
         If reloading does not help, you can erase the TrackWise data on this device and start again. Changes that have
         not synced to Google Sheets will be lost, so download a backup first. You can restore it in Settings.

@@ -5,11 +5,14 @@ import { useExpense } from '../../context/ExpenseContext';
 import { optionDot } from '../common/optionDot';
 import { PaymentMethod, RecurringTransaction, TransactionType } from '../../types';
 import { AccountSelect } from '../common/AccountSelect';
-import { LABEL_CLASS } from '../common/formStyles';
+import { FIELD_CLASS, LABEL_CLASS } from '../common/formStyles';
 import { MethodAccountFields } from '../common/MethodAccountFields';
 import { alignPaymentMethod, defaultPaymentMethodFor, isCashMethod, methodFitsAccount } from '../../utils/accounts';
 import { format } from 'date-fns';
-import { normalizePaymentMethod } from '../../utils/formatters';
+import { formatCurrency, formatDate, normalizePaymentMethod } from '../../utils/formatters';
+import { remainingPayments } from '../../utils/recurring';
+
+const MAX_PAYMENTS = 600;
 
 interface RecurringModalProps {
   isOpen: boolean;
@@ -34,6 +37,9 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
   const [wasCorrected, setWasCorrected] = useState(false);
   const [frequency, setFrequency] = useState<'daily' | 'weekly' | 'monthly' | 'yearly'>('monthly');
   const [nextDueDate, setNextDueDate] = useState(format(new Date(), 'yyyy-MM-dd'));
+  const [ending, setEnding] = useState<'never' | 'date' | 'count'>('never');
+  const [endDate, setEndDate] = useState('');
+  const [paymentsLeft, setPaymentsLeft] = useState('');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
 
@@ -76,6 +82,9 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
       setTransferToAccountId(recurringToEdit.transferToAccountId ?? '');
       setFrequency(recurringToEdit.frequency);
       setNextDueDate(recurringToEdit.nextDueDate);
+      setEnding(recurringToEdit.paymentsLeft !== undefined ? 'count' : recurringToEdit.endDate ? 'date' : 'never');
+      setEndDate(recurringToEdit.endDate ?? '');
+      setPaymentsLeft(recurringToEdit.paymentsLeft?.toString() ?? '');
       setNotes(recurringToEdit.notes || '');
     } else {
       setTitle('');
@@ -86,6 +95,9 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
       setPaymentMethod(defaultPaymentMethodFor(defaultAccount?.type));
       setFrequency('monthly');
       setNextDueDate(format(new Date(), 'yyyy-MM-dd'));
+      setEnding('never');
+      setEndDate('');
+      setPaymentsLeft('');
       setNotes('');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -101,6 +113,16 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
   }, [type, availableCategories, categoryId]);
 
   if (!isOpen) return null;
+
+  const sameDue = recurringToEdit?.nextDueDate === nextDueDate && recurringToEdit.frequency === frequency;
+  const schedule = {
+    nextDueDate,
+    frequency,
+    billDay: sameDue ? recurringToEdit?.billDay : undefined,
+    endDate: ending === 'date' && endDate ? endDate : undefined,
+    paymentsLeft: ending === 'count' && /^\d+$/.test(paymentsLeft) ? Number(paymentsLeft) : undefined,
+  };
+  const left = remainingPayments(schedule);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -135,6 +157,17 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
       setError('Please choose a category.');
       return;
     }
+    // An item that is already finished can still have its other details edited
+    const sameEnd =
+      sameDue && recurringToEdit?.endDate === schedule.endDate && recurringToEdit?.paymentsLeft === schedule.paymentsLeft;
+    if (ending === 'date' && !sameEnd && (!endDate || endDate < nextDueDate)) {
+      setError(endDate ? 'The end date must be on or after the next due date.' : 'Please choose an end date.');
+      return;
+    }
+    if (ending === 'count' && !(sameEnd && schedule.paymentsLeft === 0) && !(Number(paymentsLeft) >= 1 && Number(paymentsLeft) <= MAX_PAYMENTS && schedule.paymentsLeft)) {
+      setError(`Enter how many payments are left, from 1 to ${MAX_PAYMENTS}.`);
+      return;
+    }
 
     const values = {
       title: title.trim(),
@@ -144,8 +177,7 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
       accountId,
       transferToAccountId: isTransfer ? transferToAccountId : undefined,
       paymentMethod,
-      frequency,
-      nextDueDate,
+      ...schedule,
       notes: notes.trim(),
     };
     if (recurringToEdit) updateRecurring(recurringToEdit.id, values);
@@ -172,7 +204,7 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
 
         <form onSubmit={handleSubmit} className="p-4 sm:p-6 overflow-y-auto space-y-4 flex-1">
           {error && (
-            <div className="p-3 text-sm text-expense-text bg-expense-soft border border-expense-line rounded-xl">
+            <div role="alert" className="p-3 text-sm text-expense-text bg-expense-soft border border-expense-line rounded-xl">
               {error}
             </div>
           )}
@@ -278,6 +310,68 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
               </label>
               <DateField label="Next due date" value={nextDueDate} onChange={setNextDueDate} />
             </div>
+          </div>
+
+          <div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className={ending === 'never' ? 'sm:col-span-2' : ''}>
+                <label htmlFor="rec-ends" className={LABEL_CLASS}>Ends</label>
+                <select
+                  id="rec-ends"
+                  value={ending}
+                  onChange={(e) => {
+                    setEnding(e.target.value as typeof ending);
+                    setError('');
+                  }}
+                  className={FIELD_CLASS}
+                >
+                  <option value="never">Never</option>
+                  <option value="count">After some payments</option>
+                  <option value="date">On a date</option>
+                </select>
+              </div>
+              {ending === 'count' && (
+                <div>
+                  <label htmlFor="rec-left" className={LABEL_CLASS}>Payments left *</label>
+                  <input
+                    id="rec-left"
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    max={MAX_PAYMENTS}
+                    step={1}
+                    placeholder="e.g. 12"
+                    value={paymentsLeft}
+                    onChange={(e) => {
+                      setPaymentsLeft(e.target.value);
+                      setError('');
+                    }}
+                    className={FIELD_CLASS}
+                  />
+                </div>
+              )}
+              {ending === 'date' && (
+                <div>
+                  <label htmlFor="rec-end-date" className={LABEL_CLASS}>End date *</label>
+                  <DateField
+                    id="rec-end-date"
+                    label="End date"
+                    value={endDate}
+                    onChange={(value) => {
+                      setEndDate(value);
+                      setError('');
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+            <p role="status" className="mt-1.5 text-xs text-fg-muted">
+              {left
+                ? `${left.count} payment${left.count === 1 ? '' : 's'}, the last on ${formatDate(left.last)}.${
+                    parseFloat(amount) > 0 ? ` ${formatCurrency(left.count * parseFloat(amount), settings.currency, settings.showDecimals)} in total.` : ''
+                  }`
+                : ending === 'never' && 'For a loan or EMI, choose when it ends.'}
+            </p>
           </div>
 
           {type === 'transfer' ? (
