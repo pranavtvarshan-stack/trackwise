@@ -49,6 +49,21 @@ function isSecureConnection(req: any): boolean {
   return false;
 }
 
+/** True only when Google confirms that access was removed. */
+async function revokeWithGoogle(token?: string): Promise<boolean> {
+  if (!token) return false;
+  try {
+    const response = await fetch('https://oauth2.googleapis.com/revoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ token }).toString(),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
 export default async function handler(req: any, res: any) {
   if (req.method !== 'POST') {
     return sendJson(res, 405, { error: 'Method Not Allowed' });
@@ -56,19 +71,12 @@ export default async function handler(req: any, res: any) {
 
   try {
     const cookies = parseCookies(req.headers?.cookie);
-    const refreshToken = cookies[REFRESH_COOKIE_NAME];
+    const bearer = /^Bearer (.+)$/.exec(req.headers?.authorization || '')?.[1];
 
-    if (refreshToken) {
-      // Best-effort revocation with Google OAuth server
-      try {
-        await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(refreshToken)}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        });
-      } catch {
-        // Continue even if revocation fails
-      }
-    }
+    // Revoking either token removes the whole grant. The access token is only a
+    // fallback for when the refresh cookie is missing or no longer valid.
+    const revoked =
+      (await revokeWithGoogle(cookies[REFRESH_COOKIE_NAME])) || (await revokeWithGoogle(bearer));
 
     // Clear the HttpOnly cookie
     const clearCookie = serializeCookie(REFRESH_COOKIE_NAME, '', {
@@ -81,7 +89,7 @@ export default async function handler(req: any, res: any) {
 
     res.setHeader('Set-Cookie', [clearCookie]);
 
-    return sendJson(res, 200, { success: true });
+    return sendJson(res, 200, { success: true, revoked });
   } catch (err: any) {
     return sendJson(res, 500, {
       error: err.message || 'Internal error during logout',

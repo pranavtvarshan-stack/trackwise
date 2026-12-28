@@ -11,6 +11,9 @@ import {
   Smartphone,
 } from 'lucide-react';
 import { useGoogleAuth } from '../../context/GoogleAuthContext';
+import { GOOGLE_PERMISSIONS_URL } from '../../config/appConfig';
+import { clearDisconnectResult, readDisconnectResult } from '../../services/disconnect';
+import { LegalLinks } from '../legal/LegalLinks';
 
 export const LoginPortal: React.FC = () => {
   const {
@@ -21,6 +24,7 @@ export const LoginPortal: React.FC = () => {
     clearAuthError,
   } = useGoogleAuth();
 
+  const [disconnectResult, setDisconnectResult] = useState(readDisconnectResult);
   const [showIosTip, setShowIosTip] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     const isIos = /iphone|ipad|ipod/i.test(window.navigator.userAgent);
@@ -131,6 +135,43 @@ export const LoginPortal: React.FC = () => {
             </div>
           )}
 
+          {disconnectResult && (
+            <div
+              role="status"
+              className={`mb-4 p-3 rounded-xl border text-left flex items-start gap-2.5 text-xs leading-relaxed ${
+                disconnectResult === 'done'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-300'
+                  : 'bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800/70 text-amber-900 dark:text-amber-200'
+              }`}
+            >
+              <p className="flex-1">
+                {disconnectResult === 'done' ? (
+                  'All TrackWise data in this browser has been erased.'
+                ) : (
+                  <>
+                    All TrackWise data in this browser has been erased, but Google did not confirm that access was
+                    removed. Please remove TrackWise in your{' '}
+                    <a href={GOOGLE_PERMISSIONS_URL} target="_blank" rel="noreferrer" className="font-bold underline">
+                      Google Account permissions
+                    </a>
+                    .
+                  </>
+                )}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  clearDisconnectResult();
+                  setDisconnectResult(null);
+                }}
+                aria-label="Dismiss"
+                className="flex-shrink-0"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
+
           {/* Inline Error Message */}
           {authError && (
             <div className="mb-4 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 text-left flex items-start gap-2.5 animate-fade-in">
@@ -206,6 +247,7 @@ export const LoginPortal: React.FC = () => {
           <ShieldCheck size={13} className="text-emerald-500" />
           <span>Local-First Architecture • You control 100% of your data</span>
         </p>
+        <LegalLinks className="mt-3 justify-center text-slate-400 dark:text-slate-500" />
       </div>
     </div>
   );

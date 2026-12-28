@@ -1,10 +1,13 @@
 import { openDB, DBSchema, IDBPDatabase } from 'idb';
 import {
-  Transaction,
+  Account,
   Budget,
-  RecurringTransaction,
   Category,
   PaymentMethodItem,
+  RecurringTransaction,
+  SyncDataset,
+  SyncMeta,
+  Transaction,
 } from '../types';
 import {
   DEFAULT_CATEGORIES,
@@ -13,10 +16,17 @@ import {
   INITIAL_RECURRING,
   generateSampleTransactions,
 } from '../constants/defaults';
+import { mergeDatasets, mergeEntityCollections, parseRev } from '../services/sheets/merge';
+import { LEGACY_TIMESTAMP, migrateToAccounts } from './accounts';
 import { normalizePaymentMethod } from './formatters';
 
 const DB_NAME = 'trackwise_pro_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2; // v2 adds the accounts store
+export const GUEST_NAMESPACE = 'guest';
+/** Set when an offline user chooses to sign in, so their offline data moves into the account. */
+export const ADOPT_GUEST_KEY = 'trackwise_adopt_guest';
+/** Fired when another tab running an older version stops the database from upgrading. */
+export const DB_BLOCKED_EVENT = 'trackwise:db-blocked';
 
 interface NamespacedItem<T> {
   namespace: string;
@@ -24,61 +34,58 @@ interface NamespacedItem<T> {
   data: T;
 }
 
-interface TrackWiseDBSchema extends DBSchema {
-  transactions: {
-    key: [string, string]; // [namespace, id]
-    value: NamespacedItem<Transaction>;
-    indexes: { by_namespace: string };
-  };
-  budgets: {
-    key: [string, string];
-    value: NamespacedItem<Budget>;
-    indexes: { by_namespace: string };
-  };
-  recurring: {
-    key: [string, string];
-    value: NamespacedItem<RecurringTransaction>;
-    indexes: { by_namespace: string };
-  };
-  categories: {
-    key: [string, string];
-    value: NamespacedItem<Category>;
-    indexes: { by_namespace: string };
-  };
-  paymentMethods: {
-    key: [string, string];
-    value: NamespacedItem<PaymentMethodItem>;
-    indexes: { by_namespace: string };
-  };
+interface NamespacedStore<T> {
+  key: [string, string]; // [namespace, id]
+  value: NamespacedItem<T>;
+  indexes: { by_namespace: string };
 }
 
+interface TrackWiseDBSchema extends DBSchema {
+  transactions: NamespacedStore<Transaction>;
+  budgets: NamespacedStore<Budget>;
+  recurring: NamespacedStore<RecurringTransaction>;
+  categories: NamespacedStore<Category>;
+  paymentMethods: NamespacedStore<PaymentMethodItem>;
+  accounts: NamespacedStore<Account>;
+}
+
+export type CollectionName = keyof SyncDataset;
+export const COLLECTIONS: CollectionName[] = [
+  'transactions',
+  'budgets',
+  'recurring',
+  'categories',
+  'paymentMethods',
+  'accounts',
+];
+
 let dbPromise: Promise<IDBPDatabase<TrackWiseDBSchema>> | null = null;
+let writesDisabled = false;
 
 export function getDatabase(): Promise<IDBPDatabase<TrackWiseDBSchema>> {
   if (!dbPromise) {
     dbPromise = openDB<TrackWiseDBSchema>(DB_NAME, DB_VERSION, {
       upgrade(db) {
-        if (!db.objectStoreNames.contains('transactions')) {
-          const s = db.createObjectStore('transactions', { keyPath: ['namespace', 'id'] });
-          s.createIndex('by_namespace', 'namespace');
-        }
-        if (!db.objectStoreNames.contains('budgets')) {
-          const s = db.createObjectStore('budgets', { keyPath: ['namespace', 'id'] });
-          s.createIndex('by_namespace', 'namespace');
-        }
-        if (!db.objectStoreNames.contains('recurring')) {
-          const s = db.createObjectStore('recurring', { keyPath: ['namespace', 'id'] });
-          s.createIndex('by_namespace', 'namespace');
-        }
-        if (!db.objectStoreNames.contains('categories')) {
-          const s = db.createObjectStore('categories', { keyPath: ['namespace', 'id'] });
-          s.createIndex('by_namespace', 'namespace');
-        }
-        if (!db.objectStoreNames.contains('paymentMethods')) {
-          const s = db.createObjectStore('paymentMethods', { keyPath: ['namespace', 'id'] });
-          s.createIndex('by_namespace', 'namespace');
+        for (const name of COLLECTIONS) {
+          if (!db.objectStoreNames.contains(name)) {
+            db.createObjectStore(name, { keyPath: ['namespace', 'id'] }).createIndex('by_namespace', 'namespace');
+          }
         }
       },
+      blocked() {
+        if (typeof window !== 'undefined') window.dispatchEvent(new Event(DB_BLOCKED_EVENT));
+      },
+      blocking(_current, _blocked, event) {
+        // Let a newer version in another tab upgrade; this tab reopens on its next access.
+        (event.target as IDBDatabase).close();
+        dbPromise = null;
+      },
+      terminated() {
+        dbPromise = null;
+      },
+    });
+    dbPromise.catch(() => {
+      dbPromise = null;
     });
   }
   return dbPromise;
@@ -101,328 +108,220 @@ export async function requestPersistentStorage(): Promise<boolean> {
   return false;
 }
 
-const normalizeRev = (rev: unknown): number => {
-  const num = typeof rev === 'number' ? rev : parseInt(String(rev ?? ''), 10);
-  return Number.isFinite(num) && num >= 1 ? Math.floor(num) : 1;
+async function loadCollection<K extends CollectionName>(name: K, namespace: string): Promise<SyncDataset[K]> {
+  const db = await getDatabase();
+  const records = await db.getAllFromIndex(name, 'by_namespace', IDBKeyRange.only(namespace));
+  return records.map((r) => r.data) as SyncDataset[K];
+}
+
+/** Replaces everything in one collection for one namespace, in a single transaction. */
+export async function saveCollection<K extends CollectionName>(
+  name: K,
+  items: SyncDataset[K],
+  namespace: string
+): Promise<void> {
+  if (writesDisabled) return;
+  const db = await getDatabase();
+  const tx = db.transaction(name, 'readwrite');
+  const store = tx.objectStore(name);
+  for (const key of await store.index('by_namespace').getAllKeys(IDBKeyRange.only(namespace))) {
+    store.delete(key);
+  }
+  for (const item of items) {
+    store.put({ namespace, id: item.id, data: item } as TrackWiseDBSchema[K]['value']);
+  }
+  await tx.done;
+}
+
+export async function saveDataset(data: SyncDataset, namespace: string): Promise<void> {
+  for (const name of COLLECTIONS) await saveCollection(name, data[name], namespace);
+}
+
+/** Removes every user's data from this browser and stops this tab from writing any more. */
+export async function wipeDatabase(): Promise<void> {
+  writesDisabled = true;
+  try {
+    const db = await getDatabase();
+    const tx = db.transaction(COLLECTIONS, 'readwrite');
+    for (const name of COLLECTIONS) tx.objectStore(name).clear();
+    await tx.done;
+  } catch (err) {
+    writesDisabled = false;
+    throw err;
+  }
+}
+
+/** Stops this tab from saving, for use when another tab has wiped the data. */
+export function disableWrites(): void {
+  writesDisabled = true;
+}
+
+// ── Normalising stored records ───────────────────────────────────────────────
+
+const normalizeMeta = <T extends SyncMeta>(record: T, fallbackTime?: string): T => ({
+  ...record,
+  rev: parseRev(record.rev),
+  updatedAt: record.updatedAt || fallbackTime || LEGACY_TIMESTAMP,
+  isDeleted: Boolean(record.isDeleted),
+});
+
+/**
+ * Categories and payment methods had no revision before they synced. Untouched defaults get
+ * the lowest possible one; anything the user changed ranks above it, so the change wins the merge.
+ */
+function stampCatalogue<T extends SyncMeta & { id: string }>(items: T[], defaults: T[], now: string): T[] {
+  const defaultsById = new Map(defaults.map((d) => [d.id, d]));
+  return items.map((item) => {
+    if (item.rev) return normalizeMeta(item);
+    const original = defaultsById.get(item.id);
+    const untouched =
+      original !== undefined &&
+      Object.entries(original).every(([key, value]) => (item as Record<string, unknown>)[key] === value);
+    return normalizeMeta({
+      ...item,
+      rev: untouched ? 1 : 2,
+      updatedAt: item.updatedAt || (untouched ? LEGACY_TIMESTAMP : now),
+    });
+  });
+}
+
+/** Brings records from any earlier version, or a backup file, up to the current shape. */
+export function normalizeDataset(data: SyncDataset): SyncDataset {
+  const now = new Date().toISOString();
+  const migrated = migrateToAccounts(data);
+  return {
+    transactions: migrated.transactions.map((t) => ({
+      ...normalizeMeta(t, t.createdAt),
+      paymentMethod: normalizePaymentMethod(t.paymentMethod),
+    })),
+    budgets: migrated.budgets.map((b) => normalizeMeta(b)),
+    recurring: migrated.recurring.map((r) => ({
+      ...normalizeMeta(r),
+      paymentMethod: normalizePaymentMethod(r.paymentMethod),
+    })),
+    accounts: migrated.accounts.map((a) => normalizeMeta(a)),
+    categories: stampCatalogue(data.categories.length ? data.categories : DEFAULT_CATEGORIES, DEFAULT_CATEGORIES, now),
+    paymentMethods: stampCatalogue(
+      data.paymentMethods.length ? data.paymentMethods : DEFAULT_PAYMENT_METHODS,
+      DEFAULT_PAYMENT_METHODS,
+      now
+    ),
+  };
+}
+
+// ── Legacy localStorage ──────────────────────────────────────────────────────
+
+const LEGACY_KEYS: Partial<Record<CollectionName, string>> = {
+  transactions: 'trackwise_transactions_v1',
+  categories: 'trackwise_categories_v1',
+  paymentMethods: 'trackwise_payment_methods_v1',
+  budgets: 'trackwise_budgets_v1',
+  recurring: 'trackwise_recurring_v1',
 };
 
 /**
- * Load all transactions for a specific user namespace (or 'guest').
+ * Moves data from the original localStorage version into IndexedDB. Records already in
+ * IndexedDB are kept, and each key is removed only once its data has been saved.
  */
-export async function loadTransactions(namespace: string = 'guest'): Promise<Transaction[]> {
-  const db = await getDatabase();
-  const records = await db.getAllFromIndex('transactions', 'by_namespace', namespace);
-  return records.map((r) => ({
-    ...r.data,
-    paymentMethod: normalizePaymentMethod(r.data.paymentMethod),
-    rev: normalizeRev(r.data.rev),
-    updatedAt: r.data.updatedAt || r.data.createdAt || new Date(0).toISOString(),
-    isDeleted: Boolean(r.data.isDeleted),
-  }));
-}
-
-/**
- * Save all transactions for a specific user namespace (replaces all rows in that namespace).
- */
-export async function saveTransactionsIDB(
-  transactions: Transaction[],
-  namespace: string = 'guest'
-): Promise<void> {
-  const db = await getDatabase();
-  const tx = db.transaction('transactions', 'readwrite');
-  const store = tx.objectStore('transactions');
-
-  // Delete existing records for this namespace
-  const existingKeys = await store.index('by_namespace').getAllKeys(namespace);
-  for (const key of existingKeys) {
-    await store.delete(key);
-  }
-
-  // Put new records
-  for (const item of transactions) {
-    await store.put({
-      namespace,
-      id: item.id,
-      data: item,
-    });
-  }
-  await tx.done;
-}
-
-/**
- * Load all budgets for a namespace.
- */
-export async function loadBudgets(namespace: string = 'guest'): Promise<Budget[]> {
-  const db = await getDatabase();
-  const records = await db.getAllFromIndex('budgets', 'by_namespace', namespace);
-  return records.map((r) => ({
-    ...r.data,
-    rev: normalizeRev(r.data.rev),
-    updatedAt: r.data.updatedAt || new Date(0).toISOString(),
-    isDeleted: Boolean(r.data.isDeleted),
-  }));
-}
-
-/**
- * Save all budgets for a namespace.
- */
-export async function saveBudgetsIDB(budgets: Budget[], namespace: string = 'guest'): Promise<void> {
-  const db = await getDatabase();
-  const tx = db.transaction('budgets', 'readwrite');
-  const store = tx.objectStore('budgets');
-  const existingKeys = await store.index('by_namespace').getAllKeys(namespace);
-  for (const key of existingKeys) {
-    await store.delete(key);
-  }
-  for (const item of budgets) {
-    await store.put({
-      namespace,
-      id: item.id,
-      data: item,
-    });
-  }
-  await tx.done;
-}
-
-/**
- * Load all recurring transactions for a namespace.
- */
-export async function loadRecurring(namespace: string = 'guest'): Promise<RecurringTransaction[]> {
-  const db = await getDatabase();
-  const records = await db.getAllFromIndex('recurring', 'by_namespace', namespace);
-  return records.map((r) => ({
-    ...r.data,
-    paymentMethod: normalizePaymentMethod(r.data.paymentMethod),
-    rev: normalizeRev(r.data.rev),
-    updatedAt: r.data.updatedAt || new Date(0).toISOString(),
-    isDeleted: Boolean(r.data.isDeleted),
-  }));
-}
-
-/**
- * Save all recurring transactions for a namespace.
- */
-export async function saveRecurringIDB(
-  recurring: RecurringTransaction[],
-  namespace: string = 'guest'
-): Promise<void> {
-  const db = await getDatabase();
-  const tx = db.transaction('recurring', 'readwrite');
-  const store = tx.objectStore('recurring');
-  const existingKeys = await store.index('by_namespace').getAllKeys(namespace);
-  for (const key of existingKeys) {
-    await store.delete(key);
-  }
-  for (const item of recurring) {
-    await store.put({
-      namespace,
-      id: item.id,
-      data: item,
-    });
-  }
-  await tx.done;
-}
-
-/**
- * Load categories for a namespace.
- */
-export async function loadCategories(namespace: string = 'guest'): Promise<Category[]> {
-  const db = await getDatabase();
-  const records = await db.getAllFromIndex('categories', 'by_namespace', namespace);
-  if (records.length === 0) {
-    // Seed default categories
-    await saveCategoriesIDB(DEFAULT_CATEGORIES, namespace);
-    return DEFAULT_CATEGORIES;
-  }
-  return records.map((r) => r.data);
-}
-
-/**
- * Save categories for a namespace.
- */
-export async function saveCategoriesIDB(
-  categories: Category[],
-  namespace: string = 'guest'
-): Promise<void> {
-  const db = await getDatabase();
-  const tx = db.transaction('categories', 'readwrite');
-  const store = tx.objectStore('categories');
-  const existingKeys = await store.index('by_namespace').getAllKeys(namespace);
-  for (const key of existingKeys) {
-    await store.delete(key);
-  }
-  for (const item of categories) {
-    await store.put({
-      namespace,
-      id: item.id,
-      data: item,
-    });
-  }
-  await tx.done;
-}
-
-/**
- * Load payment methods for a namespace.
- */
-export async function loadPaymentMethods(namespace: string = 'guest'): Promise<PaymentMethodItem[]> {
-  const db = await getDatabase();
-  const records = await db.getAllFromIndex('paymentMethods', 'by_namespace', namespace);
-  if (records.length === 0) {
-    await savePaymentMethodsIDB(DEFAULT_PAYMENT_METHODS, namespace);
-    return DEFAULT_PAYMENT_METHODS;
-  }
-  return records.map((r) => r.data);
-}
-
-/**
- * Save payment methods for a namespace.
- */
-export async function savePaymentMethodsIDB(
-  methods: PaymentMethodItem[],
-  namespace: string = 'guest'
-): Promise<void> {
-  const db = await getDatabase();
-  const tx = db.transaction('paymentMethods', 'readwrite');
-  const store = tx.objectStore('paymentMethods');
-  const existingKeys = await store.index('by_namespace').getAllKeys(namespace);
-  for (const key of existingKeys) {
-    await store.delete(key);
-  }
-  for (const item of methods) {
-    await store.put({
-      namespace,
-      id: item.id,
-      data: item,
-    });
-  }
-  await tx.done;
-}
-
-/**
- * Seamless Migration: Checks if legacy synchronous localStorage financial data exists.
- * If found, migrates it into IndexedDB under the active namespace and cleans up localStorage,
- * ensuring zero data loss during upgrade and keeping localStorage strictly for UI flags.
- */
-export async function migrateFromLocalStorageIfPresent(
-  namespace: string = 'guest'
-): Promise<boolean> {
-  if (typeof window === 'undefined' || !window.localStorage) return false;
-
-  const LEGACY_KEYS = {
-    TRANSACTIONS: 'trackwise_transactions_v1',
-    CATEGORIES: 'trackwise_categories_v1',
-    PAYMENT_METHODS: 'trackwise_payment_methods_v1',
-    BUDGETS: 'trackwise_budgets_v1',
-    RECURRING: 'trackwise_recurring_v1',
-    INITIALIZED: 'trackwise_is_initialized_v1',
-  };
-
-  const rawTx = localStorage.getItem(LEGACY_KEYS.TRANSACTIONS);
-  const rawBudgets = localStorage.getItem(LEGACY_KEYS.BUDGETS);
-  const rawRec = localStorage.getItem(LEGACY_KEYS.RECURRING);
-  const rawCat = localStorage.getItem(LEGACY_KEYS.CATEGORIES);
-  const rawPM = localStorage.getItem(LEGACY_KEYS.PAYMENT_METHODS);
-
-  // If already migrated or empty
-  if (!rawTx && !rawBudgets && !rawRec && !rawCat && !rawPM) {
-    return false;
-  }
-
-  try {
-    if (rawTx) {
-      const parsed: Transaction[] = JSON.parse(rawTx);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        await saveTransactionsIDB(parsed, namespace);
+async function migrateFromLocalStorage(namespace: string): Promise<void> {
+  if (typeof localStorage === 'undefined') return;
+  for (const [name, key] of Object.entries(LEGACY_KEYS) as [CollectionName, string][]) {
+    const raw = localStorage.getItem(key);
+    if (!raw) continue;
+    try {
+      const legacy: unknown = JSON.parse(raw);
+      const stored = await loadCollection(name, namespace);
+      // Earlier versions kept writing the default categories and payment methods here, so
+      // they are only meaningful when IndexedDB has none.
+      const isCatalogue = name === 'categories' || name === 'paymentMethods';
+      if (Array.isArray(legacy) && legacy.length > 0 && !(isCatalogue && stored.length > 0)) {
+        const merged = mergeEntityCollections<SyncMeta & { id: string }>(stored, legacy, Date.now(), true);
+        // Leave catalogue items without a revision so stampCatalogue can rank them.
+        const items = isCatalogue ? legacy : merged;
+        await saveCollection(name, items as unknown as SyncDataset[typeof name], namespace);
       }
-      localStorage.removeItem(LEGACY_KEYS.TRANSACTIONS);
+      localStorage.removeItem(key);
+    } catch (err) {
+      console.error(`[TrackWise IDB] Could not migrate ${key}; leaving it in place:`, err);
     }
-
-    if (rawBudgets) {
-      const parsed: Budget[] = JSON.parse(rawBudgets);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        await saveBudgetsIDB(parsed, namespace);
-      }
-      localStorage.removeItem(LEGACY_KEYS.BUDGETS);
-    }
-
-    if (rawRec) {
-      const parsed: RecurringTransaction[] = JSON.parse(rawRec);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        await saveRecurringIDB(parsed, namespace);
-      }
-      localStorage.removeItem(LEGACY_KEYS.RECURRING);
-    }
-
-    if (rawCat) {
-      const parsed: Category[] = JSON.parse(rawCat);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        await saveCategoriesIDB(parsed, namespace);
-      }
-      localStorage.removeItem(LEGACY_KEYS.CATEGORIES);
-    }
-
-    if (rawPM) {
-      const parsed: PaymentMethodItem[] = JSON.parse(rawPM);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        await savePaymentMethodsIDB(parsed, namespace);
-      }
-      localStorage.removeItem(LEGACY_KEYS.PAYMENT_METHODS);
-    }
-
-    console.log(`[TrackWise IDB] Successfully migrated localStorage financial data to IndexedDB for namespace: ${namespace}`);
-    return true;
-  } catch (err) {
-    console.error('[TrackWise IDB] Failed during localStorage migration:', err);
-    return false;
   }
 }
 
-/**
- * Initialize financial dataset for a new user/guest if totally empty.
- */
-export async function initializeEmptyUserDataset(namespace: string): Promise<{
-  transactions: Transaction[];
-  budgets: Budget[];
-  recurring: RecurringTransaction[];
-  categories: Category[];
-  paymentMethods: PaymentMethodItem[];
-}> {
-  const now = new Date().toISOString();
-  const sampleTransactions = generateSampleTransactions().map((tx) => ({
-    ...tx,
-    paymentMethod: normalizePaymentMethod(tx.paymentMethod),
-    rev: 1,
-    updatedAt: tx.updatedAt || tx.createdAt || now,
-    isDeleted: false,
-  }));
+// ── Sample data and moving offline data into an account ──────────────────────
 
-  const sampleBudgets = INITIAL_BUDGETS.map((b) => ({
-    ...b,
-    rev: 1,
-    updatedAt: b.updatedAt || now,
-    isDeleted: false,
-  }));
-
-  const sampleRecurring = INITIAL_RECURRING.map((r) => ({
-    ...r,
-    paymentMethod: normalizePaymentMethod(r.paymentMethod),
-    rev: 1,
-    updatedAt: r.updatedAt || now,
-    isDeleted: false,
-  }));
-
-  await saveTransactionsIDB(sampleTransactions, namespace);
-  await saveBudgetsIDB(sampleBudgets, namespace);
-  await saveRecurringIDB(sampleRecurring, namespace);
-  await saveCategoriesIDB(DEFAULT_CATEGORIES, namespace);
-  await savePaymentMethodsIDB(DEFAULT_PAYMENT_METHODS, namespace);
-
+function createSampleData(): Pick<SyncDataset, 'transactions' | 'budgets' | 'recurring'> {
   return {
-    transactions: sampleTransactions,
-    budgets: sampleBudgets,
-    recurring: sampleRecurring,
-    categories: DEFAULT_CATEGORIES,
-    paymentMethods: DEFAULT_PAYMENT_METHODS,
+    transactions: generateSampleTransactions() as Transaction[],
+    budgets: INITIAL_BUDGETS,
+    recurring: INITIAL_RECURRING as RecurringTransaction[],
   };
 }
 
+/** Sample records the user never edited. They must not end up in a real Google Sheet. */
+function withoutUntouchedSamples(data: SyncDataset): SyncDataset {
+  const sample = createSampleData();
+  const drop = <T extends SyncMeta & { id: string }>(items: T[], samples: { id: string }[]) => {
+    const ids = new Set(samples.map((s) => s.id));
+    return items.filter((item) => !(ids.has(item.id) && parseRev(item.rev) === 1));
+  };
+  return {
+    ...data,
+    transactions: drop(data.transactions, sample.transactions),
+    budgets: drop(data.budgets, sample.budgets),
+    recurring: drop(data.recurring, sample.recurring),
+  };
+}
+
+async function loadAll(namespace: string): Promise<SyncDataset> {
+  const [transactions, budgets, recurring, categories, paymentMethods, accounts] = await Promise.all([
+    loadCollection('transactions', namespace),
+    loadCollection('budgets', namespace),
+    loadCollection('recurring', namespace),
+    loadCollection('categories', namespace),
+    loadCollection('paymentMethods', namespace),
+    loadCollection('accounts', namespace),
+  ]);
+  return { transactions, budgets, recurring, categories, paymentMethods, accounts };
+}
+
+const EMPTY_DATASET: SyncDataset = {
+  transactions: [],
+  budgets: [],
+  recurring: [],
+  accounts: [],
+  categories: [],
+  paymentMethods: [],
+};
+
+/**
+ * Loads everything for one user, running any outstanding migration first. Safe to call
+ * repeatedly: each step leaves already-migrated data alone.
+ */
+export async function loadUserDataset(namespace: string): Promise<SyncDataset> {
+  await migrateFromLocalStorage(namespace);
+  let stored = await loadAll(namespace);
+
+  if (namespace === GUEST_NAMESPACE) {
+    // Sample data is only for people trying the app offline. A signed-in user may have real
+    // data in Google Sheets, and samples would be merged into it.
+    const initKey = `trackwise_init_${namespace}`;
+    const isEmpty = stored.transactions.length + stored.budgets.length + stored.recurring.length === 0;
+    if (isEmpty && !localStorage.getItem(initKey)) {
+      localStorage.setItem(initKey, 'true');
+      stored = { ...stored, ...createSampleData() };
+    }
+    return normalizeDataset(stored);
+  }
+
+  let data = normalizeDataset(stored);
+  if (localStorage.getItem(ADOPT_GUEST_KEY)) {
+    const guest = await loadAll(GUEST_NAMESPACE);
+    if (COLLECTIONS.some((name) => guest[name].length > 0)) {
+      data = mergeDatasets(data, withoutUntouchedSamples(normalizeDataset(guest)));
+      await saveDataset(data, namespace);
+      await saveDataset(EMPTY_DATASET, GUEST_NAMESPACE);
+    }
+    localStorage.removeItem(ADOPT_GUEST_KEY);
+  }
+  return data;
+}

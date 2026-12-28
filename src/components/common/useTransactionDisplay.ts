@@ -1,0 +1,50 @@
+import { useMemo } from 'react';
+import { useExpense } from '../../context/ExpenseContext';
+import { Transaction } from '../../types';
+import { balanceEffect } from '../../utils/accounts';
+import { formatCurrency } from '../../utils/formatters';
+
+export interface TransactionDisplay {
+  icon: string;
+  color: string;
+  categoryName: string;
+  /** "Savings", or "Savings → Cash" for a transfer. */
+  accountLabel: string;
+  amountText: string;
+  amountClass: string;
+}
+
+/** How a transaction looks in a list. A transfer only gets a sign when one account is being viewed. */
+export function useTransactionDisplay(): (tx: Transaction) => TransactionDisplay {
+  const { accounts, categories, filters, settings } = useExpense();
+  return useMemo(() => {
+    const accountNames = new Map(accounts.map((a) => [a.id, a.name]));
+    const categoryMap = new Map(categories.map((c) => [c.id, c]));
+    const nameOf = (id?: string) => (id && accountNames.get(id)) || 'Unknown account';
+
+    return (tx) => {
+      const amount = formatCurrency(tx.amount, settings.currency, settings.showDecimals);
+      if (tx.type === 'transfer') {
+        const effect = balanceEffect(tx, filters.accountId);
+        return {
+          icon: 'ArrowLeftRight',
+          color: '#64748b',
+          categoryName: 'Transfer',
+          accountLabel: `${nameOf(tx.accountId)} → ${nameOf(tx.transferToAccountId)}`,
+          amountText: `${effect > 0 ? '+' : effect < 0 ? '-' : ''}${amount}`,
+          amountClass: 'text-slate-500 dark:text-slate-400',
+        };
+      }
+      const category = categoryMap.get(tx.categoryId);
+      const isIncome = tx.type === 'income';
+      return {
+        icon: category?.icon || 'Tag',
+        color: category?.color || '#64748b',
+        categoryName: category?.name || 'Uncategorized',
+        accountLabel: nameOf(tx.accountId),
+        amountText: `${isIncome ? '+' : '-'}${amount}`,
+        amountClass: isIncome ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-900 dark:text-white',
+      };
+    };
+  }, [accounts, categories, filters.accountId, settings.currency, settings.showDecimals]);
+}

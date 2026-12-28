@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { X, Upload, Trash2, Plus, Tag as TagIcon, Smartphone, Banknote } from 'lucide-react';
+import { X, Upload, Trash2, Plus, Tag as TagIcon } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
-import { Category, PaymentMethod, Transaction, TransactionType } from '../../types';
-import { PAYMENT_METHODS } from '../../constants/defaults';
-import { CategoryIcon } from '../common/CategoryIcon';
+import { PaymentMethod, Transaction, TransactionType } from '../../types';
+import { AccountSelect } from '../common/AccountSelect';
+import { defaultPaymentMethodFor, PaymentMethodSelect } from '../common/PaymentMethodSelect';
+import { isUsableAccount } from '../../utils/accounts';
+import { LABEL_CLASS } from '../common/formStyles';
 import { format } from 'date-fns';
 import { normalizePaymentMethod } from '../../utils/formatters';
 
@@ -18,14 +20,16 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   onClose,
   transactionToEdit,
 }) => {
-  const { categories, paymentMethods, addTransaction, updateTransaction, settings } = useExpense();
+  const { categories, accounts, defaultAccount, filters, addTransaction, updateTransaction, settings } = useExpense();
 
   const [type, setType] = useState<TransactionType>('expense');
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [date, setDate] = useState(format(new Date(), 'yyyy-MM-dd'));
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(paymentMethods[0]?.id || 'upi');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('UPI');
+  const [accountId, setAccountId] = useState('');
+  const [transferToAccountId, setTransferToAccountId] = useState('');
   const [notes, setNotes] = useState('');
   const [receiptUrl, setReceiptUrl] = useState<string | undefined>(undefined);
   const [tags, setTags] = useState<string[]>([]);
@@ -37,7 +41,18 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     (c) => c.type === 'both' || c.type === type
   );
 
+  // Changing the account suggests the payment method that usually goes with it
+  const chooseAccount = (id: string) => {
+    setAccountId(id);
+    setError('');
+    setPaymentMethod(defaultPaymentMethodFor(accounts.find((a) => a.id === id)?.type));
+  };
+
+  // Fill the form only when it opens. A background sync must not reset what is being typed.
   useEffect(() => {
+    if (!isOpen) return;
+    setError('');
+    setTagInput('');
     if (transactionToEdit) {
       setType(transactionToEdit.type);
       setTitle(transactionToEdit.title);
@@ -45,6 +60,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setCategoryId(transactionToEdit.categoryId);
       setDate(transactionToEdit.date);
       setPaymentMethod(normalizePaymentMethod(transactionToEdit.paymentMethod));
+      setAccountId(transactionToEdit.accountId);
+      setTransferToAccountId(transactionToEdit.transferToAccountId ?? '');
       setNotes(transactionToEdit.notes || '');
       setReceiptUrl(transactionToEdit.receiptUrl);
       setTags(transactionToEdit.tags || []);
@@ -53,16 +70,21 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setTitle('');
       setAmount('');
       setDate(format(new Date(), 'yyyy-MM-dd'));
-      setPaymentMethod('UPI');
+      // Start with the account being viewed, if there is one
+      const account = accounts.find((a) => a.id === filters.accountId && isUsableAccount(a)) ?? defaultAccount;
+      setAccountId(account?.id ?? '');
+      setTransferToAccountId('');
+      setPaymentMethod(defaultPaymentMethodFor(account?.type));
       setNotes('');
       setReceiptUrl(undefined);
       setTags([]);
-      setError('');
     }
-  }, [transactionToEdit, isOpen, paymentMethods]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [transactionToEdit, isOpen]);
 
   // Set default category when type changes if current category isn't matching
   useEffect(() => {
+    if (type === 'transfer') return;
     if (!categoryId || !availableCategories.some((c) => c.id === categoryId)) {
       if (availableCategories.length > 0) {
         setCategoryId(availableCategories[0].id);
@@ -102,7 +124,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const numAmount = parseFloat(amount);
-    if (!title.trim()) {
+    const isTransfer = type === 'transfer';
+    if (!title.trim() && !isTransfer) {
       setError('Please provide a title or description.');
       return;
     }
@@ -110,36 +133,34 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setError('Please enter a valid amount greater than 0.');
       return;
     }
-    if (!categoryId) {
+    if (!accountId) {
+      setError(isTransfer ? 'Please choose the account the money leaves.' : 'Please choose an account.');
+      return;
+    }
+    if (isTransfer && (!transferToAccountId || transferToAccountId === accountId)) {
+      setError('Please choose a different account for the money to go to.');
+      return;
+    }
+    if (!isTransfer && !categoryId) {
       setError('Please choose a category.');
       return;
     }
 
-    if (transactionToEdit) {
-      updateTransaction(transactionToEdit.id, {
-        title: title.trim(),
-        amount: numAmount,
-        type,
-        categoryId,
-        date,
-        paymentMethod,
-        notes: notes.trim(),
-        receiptUrl,
-        tags,
-      });
-    } else {
-      addTransaction({
-        title: title.trim(),
-        amount: numAmount,
-        type,
-        categoryId,
-        date,
-        paymentMethod,
-        notes: notes.trim(),
-        receiptUrl,
-        tags,
-      });
-    }
+    const values = {
+      title: title.trim() || 'Transfer',
+      amount: numAmount,
+      type,
+      categoryId: isTransfer ? '' : categoryId,
+      date,
+      accountId,
+      transferToAccountId: isTransfer ? transferToAccountId : undefined,
+      paymentMethod,
+      notes: notes.trim(),
+      receiptUrl,
+      tags,
+    };
+    if (transactionToEdit) updateTransaction(transactionToEdit.id, values);
+    else addTransaction(values);
 
     onClose();
   };
@@ -168,12 +189,12 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             </div>
           )}
 
-          {/* Type Toggle: Expense / Income */}
+          {/* Type Toggle: Expense / Income / Transfer */}
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
               Transaction Type
             </label>
-            <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
+            <div className="grid grid-cols-3 gap-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
               <button
                 type="button"
                 onClick={() => setType('expense')}
@@ -195,6 +216,17 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 }`}
               >
                 Income (+)
+              </button>
+              <button
+                type="button"
+                onClick={() => setType('transfer')}
+                className={`py-2 text-sm font-semibold rounded-lg transition-all ${
+                  type === 'transfer'
+                    ? 'bg-indigo-500 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                Transfer
               </button>
             </div>
           </div>
@@ -241,72 +273,78 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           {/* Title / Description */}
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
-              Title / Payee *
+              {type === 'transfer' ? 'Title (Optional)' : 'Title / Payee *'}
             </label>
             <input
               type="text"
-              placeholder="e.g. Grocery Store, Client Payment, Coffee"
+              placeholder={type === 'transfer' ? 'e.g. ATM withdrawal, Card bill payment' : 'e.g. Grocery Store, Client Payment, Coffee'}
               value={title}
               onChange={(e) => {
                 setTitle(e.target.value);
                 setError('');
               }}
               className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 text-slate-800 dark:text-white text-sm outline-none transition font-medium"
-              required
+              required={type !== 'transfer'}
             />
           </div>
 
           {/* Category Dropdown */}
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
-              Category *
-            </label>
-            <select
-              value={categoryId}
-              onChange={(e) => setCategoryId(e.target.value)}
-              className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 text-slate-800 dark:text-white text-sm outline-none transition font-medium cursor-pointer"
-            >
-              {availableCategories.map((cat) => (
-                <option key={cat.id} value={cat.id}>
-                  {cat.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Payment Method / Wallet Toggle */}
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
-              Payment Method / Wallet *
-            </label>
-            <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100/90 dark:bg-slate-800/90 rounded-2xl border border-slate-200/70 dark:border-slate-700/70">
-              <button
-                type="button"
-                onClick={() => setPaymentMethod('UPI')}
-                className={`py-2 px-3 text-xs sm:text-sm font-bold rounded-xl flex items-center justify-center gap-2 transition-all ${
-                  paymentMethod === 'UPI'
-                    ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs border border-slate-200/60 dark:border-slate-700/60 ring-2 ring-indigo-500/10'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
+          {type !== 'transfer' && (
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+                Category *
+              </label>
+              <select
+                value={categoryId}
+                onChange={(e) => setCategoryId(e.target.value)}
+                className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 text-slate-800 dark:text-white text-sm outline-none transition font-medium cursor-pointer"
               >
-                <Smartphone size={15} className={paymentMethod === 'UPI' ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400'} />
-                <span>UPI / Online</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setPaymentMethod('Cash')}
-                className={`py-2 px-3 text-xs sm:text-sm font-bold rounded-xl flex items-center justify-center gap-2 transition-all ${
-                  paymentMethod === 'Cash'
-                    ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-xs border border-slate-200/60 dark:border-slate-700/60 ring-2 ring-emerald-500/10'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <Banknote size={15} className={paymentMethod === 'Cash' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'} />
-                <span>Liquid Cash</span>
-              </button>
+                {availableCategories.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.name}
+                  </option>
+                ))}
+              </select>
             </div>
-          </div>
+          )}
+
+          {/* Accounts */}
+          {type === 'transfer' ? (
+            <div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="tx-from" className={LABEL_CLASS}>From account *</label>
+                  <AccountSelect id="tx-from" value={accountId} onChange={chooseAccount} />
+                </div>
+                <div>
+                  <label htmlFor="tx-to" className={LABEL_CLASS}>To account *</label>
+                  <AccountSelect
+                    id="tx-to"
+                    value={transferToAccountId === accountId ? '' : transferToAccountId}
+                    onChange={(id) => {
+                      setTransferToAccountId(id);
+                      setError('');
+                    }}
+                    excludeId={accountId}
+                  />
+                </div>
+              </div>
+              <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                Moves money between your own accounts. It does not count as income or an expense.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="tx-account" className={LABEL_CLASS}>Account *</label>
+                <AccountSelect id="tx-account" value={accountId} onChange={chooseAccount} />
+              </div>
+              <div>
+                <label htmlFor="tx-method" className={LABEL_CLASS}>Payment method</label>
+                <PaymentMethodSelect id="tx-method" value={paymentMethod} onChange={setPaymentMethod} />
+              </div>
+            </div>
+          )}
 
           {/* Tags */}
           <div>

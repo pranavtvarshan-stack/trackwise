@@ -1,17 +1,14 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { GoogleUser, GoogleSyncInfo, Transaction, Budget, RecurringTransaction, SyncResult } from '../types';
+import { GoogleUser, GoogleSyncInfo, SyncDataset, SyncResult } from '../types';
 import {
   fetchGoogleUserInfo,
   findOrCreateTrackWiseSheet,
-  pullDataFromSheet,
-  pushIncrementalDataToSheet,
-  mergeEntityCollections,
-  areTransactionsEqual,
-  areBudgetsEqual,
-  areRecurringEqual,
-  computeSplitWalletBalances,
-  hasExpiredTombstones,
+  syncWithSheet,
 } from '../services/googleSheetsService';
+import { SHEET_NOT_FOUND, TOKEN_EXPIRED } from '../services/sheets/googleApi';
+import { SheetStructureError } from '../services/sheets/schema';
+import { endGoogleSession, LOGOUT_PENDING_KEY } from '../services/disconnect';
+import { ADOPT_GUEST_KEY } from '../utils/idbStorage';
 
 const SYNC_LOCK_NAME = 'trackwise_sheets_sync';
 const OAUTH_PKCE_STORAGE_KEY = 'trackwise_oauth_pkce';
@@ -209,15 +206,8 @@ interface GoogleAuthContextType {
   setCustomClientId: (id: string) => void;
   reconnectSync: () => void;
   getValidAccessToken: () => Promise<string | null>;
-  performSync: (
-    transactions: Transaction[],
-    budgets: Budget[],
-    recurring: RecurringTransaction[],
-    upiBalance: number,
-    cashBalance: number,
-    currencySymbol: string
-  ) => Promise<SyncResult>;
-  pullFromSheet: () => Promise<{ transactions: Transaction[]; budgets: Budget[]; recurring: RecurringTransaction[] } | null>;
+  performSync: (data: SyncDataset, currencySymbol: string) => Promise<SyncResult>;
+  dismissSyncNotice: () => void;
 }
 
 const GoogleAuthContext = createContext<GoogleAuthContextType | undefined>(undefined);
@@ -333,6 +323,8 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           throw new Error(exchangeData.error || 'Failed to exchange authorization code.');
         }
 
+        // A new sign-in replaces any old session that could not be ended.
+        localStorage.removeItem(LOGOUT_PENDING_KEY);
         const freshToken = exchangeData.access_token;
         const expiresIn = exchangeData.expires_in || 3600;
         const expiresAt = Date.now() + expiresIn * 1000;
@@ -387,6 +379,13 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   useEffect(() => {
     let mounted = true;
     const trySilentRestore = async () => {
+      if (localStorage.getItem(LOGOUT_PENDING_KEY)) {
+        // The user signed out while the server was unreachable: finish that, do not sign back in.
+        if (!initialRedirectResult.code && (await endGoogleSession(null)).ended) {
+          localStorage.removeItem(LOGOUT_PENDING_KEY);
+        }
+        return;
+      }
       if (accessToken && tokenExpiresAt && Date.now() < tokenExpiresAt - 60000) {
         return;
       }
@@ -459,6 +458,10 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     const redirectUri = window.location.origin;
 
+    // Someone who has been working offline expects that data to come with them.
+    if (isOfflineMode) localStorage.setItem(ADOPT_GUEST_KEY, 'true');
+    else localStorage.removeItem(ADOPT_GUEST_KEY);
+
     const state =
       typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
         ? crypto.randomUUID()
@@ -500,7 +503,7 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
 
     window.location.assign(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
-  }, [effectiveClientId]);
+  }, [effectiveClientId, isOfflineMode]);
 
   // Primary entrypoint is now Direct Redirect
   const loginWithGoogle = useCallback(() => {
@@ -512,14 +515,8 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   }, [loginWithRedirect]);
 
   const logout = useCallback(async () => {
-    try {
-      await fetch('/api/auth/logout', {
-        method: 'POST',
-        credentials: 'include',
-      });
-    } catch {
-      // Continue client cleanup even if network request fails
-    }
+    const { ended } = await endGoogleSession(accessToken);
+    if (!ended) localStorage.setItem(LOGOUT_PENDING_KEY, 'true');
 
     setUser(null);
     setAccessToken(null);
@@ -532,7 +529,14 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     localStorage.removeItem(AUTH_STORAGE_KEYS.OFFLINE_MODE);
     localStorage.removeItem(AUTH_STORAGE_KEYS.SHEET_ID);
     localStorage.removeItem(AUTH_STORAGE_KEYS.SHEET_URL);
+    localStorage.removeItem(AUTH_STORAGE_KEYS.LAST_SYNC);
     localStorage.removeItem(OAUTH_PKCE_STORAGE_KEY);
+    // Otherwise the next person to sign in here would sync into this user's Sheet.
+    setSyncInfo({ spreadsheetId: null, spreadsheetUrl: null, lastSyncedAt: null, syncState: 'idle', pendingCount: 0 });
+  }, [accessToken]);
+
+  const dismissSyncNotice = useCallback(() => {
+    setSyncInfo((prev) => ({ ...prev, errorMessage: undefined, warnings: undefined }));
   }, []);
 
   const continueOffline = useCallback(() => {
@@ -545,14 +549,7 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
    * Execute mutex-protected Live-Index Incremental Sync cycle
    */
   const performSync = useCallback(
-    async (
-      transactions: Transaction[],
-      budgets: Budget[],
-      recurring: RecurringTransaction[],
-      _upiBalance: number,
-      _cashBalance: number,
-      currencySymbol: string
-    ): Promise<SyncResult> => {
+    async (data: SyncDataset, currencySymbol: string): Promise<SyncResult> => {
       if (!user || !navigator.onLine) {
         return { success: false };
       }
@@ -564,112 +561,67 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         return { success: false };
       }
 
+      const openSheet = async (): Promise<string> => {
+        const sheet = await findOrCreateTrackWiseSheet(activeToken);
+        setSyncInfo((prev) => ({
+          ...prev,
+          spreadsheetId: sheet.spreadsheetId,
+          spreadsheetUrl: sheet.spreadsheetUrl,
+        }));
+        localStorage.setItem(AUTH_STORAGE_KEYS.SHEET_ID, sheet.spreadsheetId);
+        localStorage.setItem(AUTH_STORAGE_KEYS.SHEET_URL, sheet.spreadsheetUrl);
+        return sheet.spreadsheetId;
+      };
+
       return withSyncLock(async (): Promise<SyncResult> => {
         if (!navigator.onLine) {
           return { success: false };
         }
 
-        setSyncInfo((prev) => ({ ...prev, syncState: 'syncing', errorMessage: undefined }));
+        setSyncInfo((prev) => ({ ...prev, syncState: 'syncing' }));
 
         try {
-          let sheetId = syncInfo.spreadsheetId || localStorage.getItem(AUTH_STORAGE_KEYS.SHEET_ID);
-          if (!sheetId) {
-            const sheet = await findOrCreateTrackWiseSheet(activeToken);
-            sheetId = sheet.spreadsheetId;
-            setSyncInfo((prev) => ({
-              ...prev,
-              spreadsheetId: sheet.spreadsheetId,
-              spreadsheetUrl: sheet.spreadsheetUrl,
-            }));
-            localStorage.setItem(AUTH_STORAGE_KEYS.SHEET_ID, sheet.spreadsheetId);
-            localStorage.setItem(AUTH_STORAGE_KEYS.SHEET_URL, sheet.spreadsheetUrl);
+          const knownId = syncInfo.spreadsheetId || localStorage.getItem(AUTH_STORAGE_KEYS.SHEET_ID);
+          let result;
+          try {
+            result = await syncWithSheet(activeToken, knownId || (await openSheet()), data, currencySymbol);
+          } catch (err) {
+            // The Sheet was deleted for good: find or create another and fill it from this device.
+            if (!(err instanceof Error && err.message === SHEET_NOT_FOUND)) throw err;
+            result = await syncWithSheet(activeToken, await openSheet(), data, currencySymbol);
           }
 
-          // Step 1: Pull latest remote rows + build live row index map
-          const remoteData = await pullDataFromSheet(activeToken, sheetId);
-
-          // Step 2: Deterministic per-ID reconciliation + 30-day tombstone check
-          const nowMs = Date.now();
-          const tombstonePurged =
-            hasExpiredTombstones(transactions, remoteData.transactions, nowMs) ||
-            hasExpiredTombstones(budgets, remoteData.budgets, nowMs) ||
-            hasExpiredTombstones(recurring, remoteData.recurring, nowMs);
-
-          const mergedTransactions = mergeEntityCollections(transactions, remoteData.transactions, nowMs);
-          const mergedBudgets = mergeEntityCollections(budgets, remoteData.budgets, nowMs);
-          const mergedRecurring = mergeEntityCollections(recurring, remoteData.recurring, nowMs);
-
-          // Step 3: Compute live split balances
-          const { upiBalance: mergedUpiBalance, cashBalance: mergedCashBalance } =
-            computeSplitWalletBalances(mergedTransactions);
-
-          // Step 4: Incremental push (skips write calls if !remoteChanged)
-          await pushIncrementalDataToSheet(
-            activeToken,
-            sheetId,
-            mergedTransactions,
-            mergedBudgets,
-            mergedRecurring,
-            remoteData,
-            tombstonePurged,
-            mergedUpiBalance,
-            mergedCashBalance,
-            currencySymbol
-          );
-
           const nowIso = new Date().toISOString();
+          const { merged, changed, warnings } = result;
           setSyncInfo((prev) => ({
             ...prev,
             syncState: 'synced',
             lastSyncedAt: nowIso,
             pendingCount: 0,
+            errorMessage: undefined,
+            warnings: warnings.length > 0 ? warnings : undefined,
           }));
           localStorage.setItem(AUTH_STORAGE_KEYS.LAST_SYNC, nowIso);
 
-          return {
-            success: true,
-            mergedTransactions,
-            mergedBudgets,
-            mergedRecurring,
-            localChanged: {
-              transactions: !areTransactionsEqual(transactions, mergedTransactions),
-              budgets: !areBudgetsEqual(budgets, mergedBudgets),
-              recurring: !areRecurringEqual(recurring, mergedRecurring),
-            },
-          };
+          return { success: true, namespace: user.email, merged, changed };
         } catch (err: any) {
           console.error('TrackWise Sheets Sync Error:', err);
-          const isExp = err?.message === 'TOKEN_EXPIRED';
+          const isExp = err?.message === TOKEN_EXPIRED;
+          const message =
+            err instanceof SheetStructureError
+              ? `Sync is paused and nothing was changed. ${err.message}`
+              : err?.message || 'Sync failed.';
           setSyncInfo((prev) => ({
             ...prev,
             syncState: isExp ? 'token_expired' : 'error',
-            errorMessage: isExp ? 'Token expired. Please reconnect Google.' : err?.message || 'Sync failed.',
+            errorMessage: isExp ? undefined : message,
+            warnings: undefined,
           }));
           return { success: false };
         }
       });
     },
     [user, syncInfo.spreadsheetId, getValidAccessToken]
-  );
-
-  const pullFromSheet = useCallback(
-    async (): Promise<{ transactions: Transaction[]; budgets: Budget[]; recurring: RecurringTransaction[] } | null> => {
-      const activeToken = await getValidAccessToken();
-      if (!activeToken) return null;
-      const sheetId = syncInfo.spreadsheetId || localStorage.getItem(AUTH_STORAGE_KEYS.SHEET_ID);
-      if (!sheetId) return null;
-      try {
-        const data = await pullDataFromSheet(activeToken, sheetId);
-        return {
-          transactions: data.transactions,
-          budgets: data.budgets,
-          recurring: data.recurring,
-        };
-      } catch {
-        return null;
-      }
-    },
-    [getValidAccessToken, syncInfo.spreadsheetId]
   );
 
   return (
@@ -693,7 +645,7 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         reconnectSync,
         getValidAccessToken,
         performSync,
-        pullFromSheet,
+        dismissSyncNotice,
       }}
     >
       {children}

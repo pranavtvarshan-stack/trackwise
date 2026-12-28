@@ -6,12 +6,15 @@ import {
   FileSpreadsheet, 
   Check,
   Layers,
+  Landmark,
   ArrowRight
 } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
+import { FIELD_CLASS } from '../common/formStyles';
 import { formatCurrency } from '../../utils/formatters';
 import { exportTransactionsAsCSV } from '../../utils/storage';
-import { DateRangePreset } from '../../types';
+import { DateRangePreset, FilterState } from '../../types';
+import { computeTotals, filterByAccount } from '../../utils/accounts';
 import { 
   startOfMonth, 
   endOfMonth, 
@@ -37,15 +40,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
     settings, 
     filters,
     budgets,
-    upiBalance,
-    cashBalance,
-    netSavings
+    accounts,
+    accountBalances,
+    totalBalance
   } = useExpense();
 
   const [selectedPeriod, setSelectedPeriod] = useState<DateRangePreset>('this_month');
   const [customStart, setCustomStart] = useState<string>('');
   const [customEnd, setCustomEnd] = useState<string>('');
-  const [selectedType, setSelectedType] = useState<'all' | 'expense' | 'income'>('all');
+  const [selectedType, setSelectedType] = useState<FilterState['type']>('all');
+  const [selectedAccount, setSelectedAccount] = useState<string>('all');
   const [isExporting, setIsExporting] = useState<boolean>(false);
 
   // Sync initial period from global filters whenever modal opens
@@ -55,6 +59,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
       setCustomStart(filters.customStartDate || format(subDays(new Date(), 30), 'yyyy-MM-dd'));
       setCustomEnd(filters.customEndDate || format(new Date(), 'yyyy-MM-dd'));
       setSelectedType(filters.type || 'all');
+      setSelectedAccount(filters.accountId);
     }
   }, [isOpen, filters]);
 
@@ -115,7 +120,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
         break;
     }
 
-    const matched = transactions.filter((tx) => {
+    const matched = filterByAccount(transactions, selectedAccount).filter((tx) => {
       // Filter by type
       if (selectedType !== 'all' && tx.type !== selectedType) {
         return false;
@@ -139,41 +144,33 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
       return true;
     });
 
-    let expenseSum = 0;
-    let incomeSum = 0;
-    matched.forEach((tx) => {
-      if (tx.type === 'income') incomeSum += tx.amount;
-      else expenseSum += tx.amount;
-    });
+    const totals = computeTotals(matched); // transfers are not income or expenses
 
     return {
       matchingTransactions: matched,
       periodLabel: pLabel,
       dateRangeDescription: rangeDesc,
       fileSlug: slug,
-      totalExpenses: expenseSum,
-      totalIncome: incomeSum,
+      totalExpenses: totals.expense,
+      totalIncome: totals.income,
     };
-  }, [transactions, selectedPeriod, customStart, customEnd, selectedType]);
+  }, [transactions, selectedPeriod, customStart, customEnd, selectedType, selectedAccount]);
 
   const handleDownload = () => {
     setIsExporting(true);
 
     try {
-      const csv = exportTransactionsAsCSV(
-        matchingTransactions,
+      const csv = exportTransactionsAsCSV(matchingTransactions, {
         categories,
         paymentMethods,
-        {
-          periodName: periodLabel,
-          dateRangeDescription,
-          currencySymbol: settings.currency.symbol,
-          budgets,
-          upiBalance,
-          cashBalance,
-          totalBalance: netSavings,
-        }
-      );
+        accounts,
+        budgets,
+        accountBalances,
+        totalBalance,
+        periodName: periodLabel,
+        dateRangeDescription,
+        currencySymbol: settings.currency.symbol,
+      });
 
       // Prepend UTF-8 BOM (\uFEFF) for Microsoft Excel and Google Sheets INR currency support
       const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
@@ -216,7 +213,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
             </div>
             <div>
               <h2 className="text-base sm:text-lg font-bold text-slate-800 dark:text-white">Export Financial Data (CSV)</h2>
-              <p className="text-[11px] sm:text-xs text-slate-400 dark:text-slate-500">5-sheet structure matching Google Sheets (Ledger, UPI & Cash Expenses with Totals, Budgets, Accounts)</p>
+              <p className="text-[11px] sm:text-xs text-slate-400 dark:text-slate-500">Ledger, expenses by account with totals, budgets and account balances</p>
             </div>
           </div>
           <button
@@ -287,22 +284,42 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
             </div>
           )}
 
+          {/* Account Filter */}
+          <div className="space-y-2">
+            <label htmlFor="export-account" className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+              <Landmark size={14} className="text-indigo-600 dark:text-indigo-400" />
+              Account
+            </label>
+            <select
+              id="export-account"
+              value={selectedAccount}
+              onChange={(e) => setSelectedAccount(e.target.value)}
+              className={FIELD_CLASS}
+            >
+              <option value="all">All Accounts</option>
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>{a.name}{a.isArchived ? ' (archived)' : ''}</option>
+              ))}
+            </select>
+          </div>
+
           {/* Transaction Type Filter */}
           <div className="space-y-2">
             <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
               <Layers size={14} className="text-indigo-600 dark:text-indigo-400" />
               Transaction Type
             </label>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {[
-                { id: 'all', label: 'All Transactions' },
-                { id: 'expense', label: 'Expenses Only' },
-                { id: 'income', label: 'Income Only' },
+                { id: 'all', label: 'All' },
+                { id: 'expense', label: 'Expenses' },
+                { id: 'income', label: 'Income' },
+                { id: 'transfer', label: 'Transfers' },
               ].map((t) => (
                 <button
                   key={t.id}
                   type="button"
-                  onClick={() => setSelectedType(t.id as any)}
+                  onClick={() => setSelectedType(t.id as FilterState['type'])}
                   className={`py-2 px-3 rounded-xl border text-xs font-medium transition ${
                     selectedType === t.id
                       ? 'border-indigo-600 dark:border-indigo-500 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-semibold'
@@ -333,12 +350,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
                 </span>
               </div>
               <div className="text-right text-xs space-y-0.5">
-                {selectedType !== 'income' && (
+                {(selectedType === 'all' || selectedType === 'expense') && (
                   <div className="text-slate-500 dark:text-slate-400">
                     Spent: <span className="font-semibold text-rose-600 dark:text-rose-400">{formatCurrency(totalExpenses, settings.currency)}</span>
                   </div>
                 )}
-                {selectedType !== 'expense' && (
+                {(selectedType === 'all' || selectedType === 'income') && (
                   <div className="text-slate-500 dark:text-slate-400">
                     Income: <span className="font-semibold text-emerald-600 dark:text-emerald-400">{formatCurrency(totalIncome, settings.currency)}</span>
                   </div>

@@ -23,6 +23,7 @@ export const RecurringManager: React.FC = () => {
   const { 
     recurring, 
     categories, 
+    accounts,
     settings, 
     updateRecurring, 
     deleteRecurring, 
@@ -36,6 +37,8 @@ export const RecurringManager: React.FC = () => {
   const categoryMap = useMemo(() => {
     return new Map(categories.map((c) => [c.id, c]));
   }, [categories]);
+
+  const accountNames = useMemo(() => new Map(accounts.map((a) => [a.id, a.name])), [accounts]);
 
   const todayStr = format(new Date(), 'yyyy-MM-dd');
 
@@ -283,7 +286,7 @@ export const RecurringManager: React.FC = () => {
                       {formatCurrency(item.amount, settings.currency, settings.showDecimals)}
                     </div>
                     <span className="text-[10px] uppercase font-semibold text-slate-400 dark:text-slate-500">
-                      {item.paymentMethod.replace('_', ' ')}
+                      {accountNames.get(item.accountId)}
                     </span>
                   </div>
                 </div>

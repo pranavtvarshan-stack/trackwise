@@ -18,8 +18,6 @@ export const DEFAULT_PAYMENT_METHODS: PaymentMethodItem[] = [
   { id: 'Cash', label: 'Liquid Cash', icon: 'Banknote', isDefault: false },
 ];
 
-export const PAYMENT_METHODS = DEFAULT_PAYMENT_METHODS;
-
 export const DEFAULT_CATEGORIES: Category[] = [
   // Expense Categories
   { id: 'cat_food', name: 'Food & Dining', icon: 'Utensils', color: '#f97316', type: 'expense', isDefault: true },
@@ -51,14 +49,15 @@ export const INITIAL_BUDGETS: Budget[] = [
   { id: 'b_utilities', categoryId: 'cat_utilities', monthlyLimit: 4000, alertThresholdPercentage: 85 },
 ];
 
-export const INITIAL_RECURRING: RecurringTransaction[] = [
+// Sample records get their account from migrateToAccounts(), the same way older data does.
+export const INITIAL_RECURRING: Omit<RecurringTransaction, 'accountId'>[] = [
   {
     id: 'rec_rent',
     title: 'Apartment Rent',
     amount: 22000,
     type: 'expense',
     categoryId: 'cat_housing',
-    paymentMethod: 'bank_transfer',
+    paymentMethod: 'UPI',
     frequency: 'monthly',
     nextDueDate: '2026-12-01',
     startDate: '2026-01-01',
@@ -71,7 +70,7 @@ export const INITIAL_RECURRING: RecurringTransaction[] = [
     amount: 85000,
     type: 'income',
     categoryId: 'cat_salary',
-    paymentMethod: 'bank_transfer',
+    paymentMethod: 'UPI',
     frequency: 'monthly',
     nextDueDate: '2026-11-30',
     startDate: '2025-06-01',
@@ -84,7 +83,7 @@ export const INITIAL_RECURRING: RecurringTransaction[] = [
     amount: 649,
     type: 'expense',
     categoryId: 'cat_entertainment',
-    paymentMethod: 'credit_card',
+    paymentMethod: 'UPI',
     frequency: 'monthly',
     nextDueDate: '2026-11-18',
     startDate: '2025-02-18',
@@ -97,7 +96,7 @@ export const INITIAL_RECURRING: RecurringTransaction[] = [
     amount: 1500,
     type: 'expense',
     categoryId: 'cat_health',
-    paymentMethod: 'upi',
+    paymentMethod: 'UPI',
     frequency: 'monthly',
     nextDueDate: '2026-11-25',
     startDate: '2026-01-01',
@@ -109,7 +108,7 @@ export const INITIAL_RECURRING: RecurringTransaction[] = [
     amount: 999,
     type: 'expense',
     categoryId: 'cat_utilities',
-    paymentMethod: 'upi',
+    paymentMethod: 'UPI',
     frequency: 'monthly',
     nextDueDate: '2026-11-20',
     startDate: '2025-08-01',
@@ -118,7 +117,7 @@ export const INITIAL_RECURRING: RecurringTransaction[] = [
 ];
 
 // Helper to generate sample realistic transactions around current date
-export const generateSampleTransactions = (): Transaction[] => {
+export const generateSampleTransactions = (): Omit<Transaction, 'accountId'>[] => {
   const now = new Date();
   const year = now.getFullYear();
   const month = String(now.getMonth() + 1).padStart(2, '0');
@@ -133,7 +132,7 @@ export const generateSampleTransactions = (): Transaction[] => {
       type: 'income',
       categoryId: 'cat_salary',
       date: `${year}-${month}-01`,
-      paymentMethod: 'bank_transfer',
+      paymentMethod: 'UPI',
       notes: 'Direct deposit for current month',
       tags: ['salary', 'tech'],
       createdAt: new Date().toISOString()
@@ -145,7 +144,7 @@ export const generateSampleTransactions = (): Transaction[] => {
       type: 'expense',
       categoryId: 'cat_housing',
       date: `${year}-${month}-02`,
-      paymentMethod: 'bank_transfer',
+      paymentMethod: 'UPI',
       notes: 'Rent via transfer',
       tags: ['rent', 'fixed'],
       createdAt: new Date().toISOString()
@@ -157,7 +156,7 @@ export const generateSampleTransactions = (): Transaction[] => {
       type: 'expense',
       categoryId: 'cat_groceries',
       date: `${year}-${month}-03`,
-      paymentMethod: 'upi',
+      paymentMethod: 'UPI',
       notes: 'Weekly fresh vegetables, fruits & pantry essentials',
       tags: ['groceries'],
       createdAt: new Date().toISOString()
@@ -169,7 +168,7 @@ export const generateSampleTransactions = (): Transaction[] => {
       type: 'expense',
       categoryId: 'cat_food',
       date: `${year}-${month}-05`,
-      paymentMethod: 'credit_card',
+      paymentMethod: 'UPI',
       notes: 'Dinner with friends',
       tags: ['dinner', 'dining-out'],
       createdAt: new Date().toISOString()
@@ -181,7 +180,7 @@ export const generateSampleTransactions = (): Transaction[] => {
       type: 'expense',
       categoryId: 'cat_transport',
       date: `${year}-${month}-06`,
-      paymentMethod: 'upi',
+      paymentMethod: 'UPI',
       notes: 'Full tank petrol',
       tags: ['car', 'fuel'],
       createdAt: new Date().toISOString()
@@ -193,7 +192,7 @@ export const generateSampleTransactions = (): Transaction[] => {
       type: 'income',
       categoryId: 'cat_freelance',
       date: `${year}-${month}-07`,
-      paymentMethod: 'bank_transfer',
+      paymentMethod: 'UPI',
       notes: 'Mobile app UI wireframe delivery',
       tags: ['freelance', 'client'],
       createdAt: new Date().toISOString()
@@ -205,7 +204,7 @@ export const generateSampleTransactions = (): Transaction[] => {
       type: 'expense',
       categoryId: 'cat_groceries',
       date: `${year}-${month}-08`,
-      paymentMethod: 'upi',
+      paymentMethod: 'UPI',
       notes: 'Snacks, cheeses, and kitchen items',
       tags: ['groceries'],
       createdAt: new Date().toISOString()
@@ -217,7 +216,7 @@ export const generateSampleTransactions = (): Transaction[] => {
       type: 'expense',
       categoryId: 'cat_utilities',
       date: `${year}-${month}-09`,
-      paymentMethod: 'upi',
+      paymentMethod: 'UPI',
       notes: 'Power bill payment',
       tags: ['utilities'],
       createdAt: new Date().toISOString()
@@ -229,7 +228,7 @@ export const generateSampleTransactions = (): Transaction[] => {
       type: 'expense',
       categoryId: 'cat_food',
       date: `${year}-${month}-10`,
-      paymentMethod: 'upi',
+      paymentMethod: 'UPI',
       notes: 'Cold brew & croissant working from cafe',
       tags: ['coffee'],
       createdAt: new Date().toISOString()
@@ -241,7 +240,7 @@ export const generateSampleTransactions = (): Transaction[] => {
       type: 'expense',
       categoryId: 'cat_shopping',
       date: `${year}-${month}-04`,
-      paymentMethod: 'credit_card',
+      paymentMethod: 'UPI',
       notes: 'Work desk setup items',
       tags: ['shopping', 'wfh'],
       createdAt: new Date().toISOString()
@@ -254,7 +253,7 @@ export const generateSampleTransactions = (): Transaction[] => {
       type: 'income',
       categoryId: 'cat_salary',
       date: `${prevYear}-${prevMonth}-01`,
-      paymentMethod: 'bank_transfer',
+      paymentMethod: 'UPI',
       notes: 'Monthly direct deposit',
       createdAt: new Date().toISOString()
     },
@@ -265,7 +264,7 @@ export const generateSampleTransactions = (): Transaction[] => {
       type: 'expense',
       categoryId: 'cat_housing',
       date: `${prevYear}-${prevMonth}-02`,
-      paymentMethod: 'bank_transfer',
+      paymentMethod: 'UPI',
       notes: 'Rent',
       createdAt: new Date().toISOString()
     },
@@ -276,7 +275,7 @@ export const generateSampleTransactions = (): Transaction[] => {
       type: 'income',
       categoryId: 'cat_investment',
       date: `${prevYear}-${prevMonth}-15`,
-      paymentMethod: 'bank_transfer',
+      paymentMethod: 'UPI',
       notes: 'Monthly mutual fund return',
       createdAt: new Date().toISOString()
     },
@@ -287,7 +286,7 @@ export const generateSampleTransactions = (): Transaction[] => {
       type: 'expense',
       categoryId: 'cat_groceries',
       date: `${prevYear}-${prevMonth}-12`,
-      paymentMethod: 'credit_card',
+      paymentMethod: 'UPI',
       notes: 'Bulk groceries & household supplies',
       createdAt: new Date().toISOString()
     },
@@ -298,7 +297,7 @@ export const generateSampleTransactions = (): Transaction[] => {
       type: 'expense',
       categoryId: 'cat_entertainment',
       date: `${prevYear}-${prevMonth}-20`,
-      paymentMethod: 'upi',
+      paymentMethod: 'UPI',
       notes: 'IMAX tickets and dinner',
       createdAt: new Date().toISOString()
     }

@@ -8,7 +8,6 @@ import {
   Download, 
   Upload, 
   Trash2, 
-  RotateCcw, 
   Plus,
   Sparkles,
   Check,
@@ -20,13 +19,16 @@ import {
   FileSpreadsheet,
   ExternalLink,
   LogOut,
-  AlertTriangle
+  Landmark,
+  ChevronRight
 } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
 import { useGoogleAuth } from '../../context/GoogleAuthContext';
 import { CURRENCIES } from '../../constants/defaults';
-import { Category, TransactionType, PaymentMethodItem } from '../../types';
+import { Category, EntryType, PaymentMethodItem } from '../../types';
 import { CategoryIcon } from '../common/CategoryIcon';
+import { LegalLinks } from '../legal/LegalLinks';
+import { DisconnectSection } from './DisconnectSection';
 
 const AVAILABLE_ICONS = [
   'Utensils', 'ShoppingCart', 'Home', 'Car', 'Zap', 'Film', 'ShoppingBag',
@@ -44,19 +46,23 @@ const PRESET_COLORS = [
   '#8b5cf6', '#ef4444', '#14b8a6', '#3b82f6', '#f43f5e', '#84cc16'
 ];
 
-export const SettingsView: React.FC = () => {
+interface SettingsViewProps {
+  onNavigateToTab: (tab: string) => void;
+}
+
+export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) => {
   const { 
     settings, 
     updateSettings, 
     categories, 
     paymentMethods,
+    accounts,
     addCategory, 
     updateCategory,
     deleteCategory, 
     addPaymentMethod,
     updatePaymentMethod,
     deletePaymentMethod,
-    resetData, 
     clearData, 
     exportJSON, 
     exportCSV, 
@@ -82,7 +88,7 @@ export const SettingsView: React.FC = () => {
 
   // New Category Form State
   const [newCatName, setNewCatName] = useState('');
-  const [newCatType, setNewCatType] = useState<TransactionType>('expense');
+  const [newCatType, setNewCatType] = useState<EntryType>('expense');
   const [newCatColor, setNewCatColor] = useState(PRESET_COLORS[0]);
   const [newCatIcon, setNewCatIcon] = useState(AVAILABLE_ICONS[0]);
 
@@ -310,6 +316,24 @@ export const SettingsView: React.FC = () => {
         </div>
       </div>
 
+      {/* Accounts */}
+      <button
+        type="button"
+        onClick={() => onNavigateToTab('accounts')}
+        className="w-full bg-white/90 dark:bg-slate-900/80 backdrop-blur-md p-5 sm:p-6 rounded-2xl border border-slate-200/70 dark:border-slate-800/80 shadow-[0_2px_16px_rgba(0,0,0,0.03)] flex items-center justify-between gap-3 text-left hover:border-indigo-300 dark:hover:border-indigo-700 transition"
+      >
+        <span className="flex items-center gap-2.5">
+          <Landmark className="text-indigo-600 dark:text-indigo-400" size={18} />
+          <span>
+            <span className="block text-sm font-bold text-slate-800 dark:text-white">Accounts</span>
+            <span className="block text-xs text-slate-400 dark:text-slate-500">
+              Add, edit or archive your bank, cash, card and wallet accounts ({accounts.length})
+            </span>
+          </span>
+        </span>
+        <ChevronRight size={16} className="text-slate-400" />
+      </button>
+
       {/* 3. Custom Category Manager */}
       <div className="bg-white/90 dark:bg-slate-900/80 backdrop-blur-md p-5 sm:p-6 rounded-2xl border border-slate-200/70 dark:border-slate-800/80 shadow-[0_2px_16px_rgba(0,0,0,0.03)] space-y-5">
         <div className="flex items-center gap-2.5 pb-3 border-b border-slate-100 dark:border-slate-800">
@@ -343,7 +367,7 @@ export const SettingsView: React.FC = () => {
               <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">Type</label>
               <select
                 value={newCatType}
-                onChange={(e) => setNewCatType(e.target.value as TransactionType)}
+                onChange={(e) => setNewCatType(e.target.value as EntryType)}
                 className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg text-xs font-medium outline-none"
               >
                 <option value="expense">Expense (-)</option>
@@ -773,7 +797,7 @@ export const SettingsView: React.FC = () => {
           <Database className="text-indigo-600 dark:text-indigo-400" size={18} />
           <div>
             <h3 className="text-sm font-bold text-slate-800 dark:text-white">Data Storage & Backup</h3>
-            <p className="text-xs text-slate-400 dark:text-slate-500">Your data is stored securely in your browser's local storage</p>
+            <p className="text-xs text-slate-400 dark:text-slate-500">Your data is stored in this browser's database (IndexedDB)</p>
           </div>
         </div>
 
@@ -817,12 +841,12 @@ export const SettingsView: React.FC = () => {
           <div>
             <h4 className="text-xs font-bold text-rose-700 dark:text-rose-400">Clear All Transactions</h4>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Permanently wipe all recorded transactions and start completely fresh.
+              Delete all transactions, budgets and recurring items, here and in your Google Sheet. Accounts and categories are kept.
             </p>
           </div>
           <button
             onClick={() => {
-              if (confirm('Are you sure you want to delete ALL transactions? This cannot be undone.')) {
+              if (confirm('Are you sure you want to delete ALL transactions, budgets and recurring items? This cannot be undone.')) {
                 clearData();
                 showNotification('All transactions cleared.');
               }
@@ -833,7 +857,11 @@ export const SettingsView: React.FC = () => {
             <span>Wipe Data</span>
           </button>
         </div>
+
+        <DisconnectSection />
       </div>
+
+      <LegalLinks className="justify-center text-slate-400 dark:text-slate-500" />
     </div>
   );
 };

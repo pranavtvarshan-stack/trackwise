@@ -8,9 +8,10 @@ import {
   FileDown
 } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
-import { formatCurrency, formatPercentage, normalizePaymentMethod } from '../../utils/formatters';
-import { PAYMENT_METHODS } from '../../constants/defaults';
+import { formatCurrency, formatPercentage, paymentMethodLabel } from '../../utils/formatters';
+import { AccountFilter } from '../common/AccountFilter';
 import { CategoryIcon } from '../common/CategoryIcon';
+import { AccountSummary } from './AccountSummary';
 import { 
   ResponsiveContainer, 
   BarChart, 
@@ -27,10 +28,12 @@ import {
 } from 'recharts';
 import { format, parseISO, getDay } from 'date-fns';
 
+const METHOD_COLORS = ['#6366f1', '#10b981', '#f59e0b', '#0ea5e9', '#ec4899', '#84cc16', '#a855f7', '#ef4444'];
+
 const DAYS_OF_WEEK = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 export const AnalyticsReports: React.FC = () => {
-  const { filteredTransactions, categories, paymentMethods, settings, totalExpenses, totalIncome, exportCSV, isDark } = useExpense();
+  const { filteredTransactions, categories, paymentMethods, settings, totalExpenses, exportCSV, isDark } = useExpense();
 
   const categoryMap = useMemo(() => {
     return new Map(categories.map((c) => [c.id, c]));
@@ -67,32 +70,21 @@ export const AnalyticsReports: React.FC = () => {
       .sort((a, b) => b.total - a.total);
   }, [filteredTransactions, categoryMap, totalExpenses]);
 
-  // Payment method distribution (Split UPI vs Cash)
+  // Payment method distribution
   const paymentMethodData = useMemo(() => {
     const map: Record<string, number> = {};
     filteredTransactions
       .filter((t) => t.type === 'expense')
       .forEach((t) => {
-        const pmKey = normalizePaymentMethod(t.paymentMethod);
-        map[pmKey] = (map[pmKey] || 0) + t.amount;
+        const label = paymentMethodLabel(t.paymentMethod, paymentMethods);
+        map[label] = (map[label] || 0) + t.amount;
       });
 
-    const pmColorMap: Record<string, string> = {
-      UPI: '#6366f1',
-      Cash: '#10b981',
-    };
-
     return Object.entries(map)
-      .map(([pmId, amount]) => {
-        const label = pmId === 'UPI' ? 'UPI / Online' : pmId === 'Cash' ? 'Liquid Cash' : pmId;
-        return {
-          name: label,
-          value: Math.round(amount * 100) / 100,
-          color: pmColorMap[pmId] || '#64748b',
-        };
-      })
-      .sort((a, b) => b.value - a.value);
-  }, [filteredTransactions]);
+      .map(([name, amount]) => ({ name, value: Math.round(amount * 100) / 100 }))
+      .sort((a, b) => b.value - a.value)
+      .map((item, i) => ({ ...item, color: METHOD_COLORS[i % METHOD_COLORS.length] }));
+  }, [filteredTransactions, paymentMethods]);
 
   // Day of week spending analysis
   const dayOfWeekData = useMemo(() => {
@@ -128,14 +120,19 @@ export const AnalyticsReports: React.FC = () => {
             Deep dive into spending behaviors, payment channels, and weekday patterns
           </p>
         </div>
-        <button
-          onClick={exportCSV}
-          className="px-4 py-2 bg-slate-100/90 dark:bg-slate-800/90 hover:bg-slate-200/80 dark:hover:bg-slate-700/80 text-slate-800 dark:text-slate-200 border border-slate-200/70 dark:border-slate-700/70 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 shadow-2xs transition active:scale-95 self-start sm:self-auto"
-        >
-          <FileDown size={15} />
-          <span>Export CSV</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <AccountFilter className="max-w-[200px]" />
+          <button
+            onClick={exportCSV}
+            className="px-4 py-2 bg-slate-100/90 dark:bg-slate-800/90 hover:bg-slate-200/80 dark:hover:bg-slate-700/80 text-slate-800 dark:text-slate-200 border border-slate-200/70 dark:border-slate-700/70 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 shadow-2xs transition active:scale-95 self-start sm:self-auto"
+          >
+            <FileDown size={15} />
+            <span>Export CSV</span>
+          </button>
+        </div>
       </div>
+
+      <AccountSummary />
 
       {/* Top 2 Charts Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -144,7 +141,7 @@ export const AnalyticsReports: React.FC = () => {
           <div className="flex items-center justify-between mb-4">
             <div>
               <h3 className="text-base font-extrabold text-slate-900 dark:text-white tracking-tight">Payment Methods Breakdown</h3>
-              <p className="text-xs text-slate-400 dark:text-slate-500 font-medium">Distribution across cards, transfers & cash</p>
+              <p className="text-xs text-slate-400 dark:text-slate-500 font-medium">How you paid for your expenses</p>
             </div>
             <CreditCard size={18} className="text-slate-400 dark:text-slate-500" />
           </div>

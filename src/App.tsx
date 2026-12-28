@@ -13,26 +13,39 @@ import { SettingsView } from './components/settings/SettingsView';
 import { TransactionModal } from './components/modals/TransactionModal';
 import { CsvImportModal } from './components/modals/CsvImportModal';
 import { ExportModal } from './components/modals/ExportModal';
-import { computeSyncFingerprint } from './services/googleSheetsService';
+import { AccountManager } from './components/accounts/AccountManager';
+import { LegalLinks } from './components/legal/LegalLinks';
+import { LEGAL_PATHS, LegalPage } from './components/legal/LegalPage';
+import { Notice } from './components/common/Notice';
+import { computeSyncFingerprint } from './services/sheets/schema';
 import { Transaction } from './types';
 import { Plus, WifiOff, AlertTriangle } from 'lucide-react';
 
 const FOCUS_SYNC_THROTTLE_MS = 15_000; // At most once every 15 seconds
 
+/** Fades out the splash screen from index.html once the first page has rendered. */
+function useSplashDismissal() {
+  useEffect(() => {
+    const splash = document.getElementById('splash-screen');
+    if (!splash) return;
+    const timer = setTimeout(() => {
+      splash.classList.add('splash-fade-out');
+      setTimeout(() => splash.remove(), 500);
+    }, 400);
+    return () => clearTimeout(timer);
+  }, []);
+}
+
 const MainApp: React.FC = () => {
-  const { user, isOfflineMode, performSync, isTokenExpired, reconnectSync } = useGoogleAuth();
+  const { user, isOfflineMode, performSync, isTokenExpired, reconnectSync, syncInfo, dismissSyncNotice } = useGoogleAuth();
   const {
     isExportModalOpen,
     closeExportModal,
-    allTransactions,
-    allBudgets,
-    allRecurring,
-    upiBalance,
-    cashBalance,
+    dataset,
+    applySyncResult,
+    isDataReady,
+    storageError,
     settings,
-    setAllTransactions,
-    setAllBudgets,
-    setAllRecurring,
   } = useExpense();
 
   const [activeTab, setActiveTab] = useState('dashboard');
@@ -47,71 +60,27 @@ const MainApp: React.FC = () => {
   const lastFocusSyncAtRef = useRef<number>(0);
 
   // Always-fresh snapshot ref so async sync triggers never use stale closures
-  const latestDataRef = useRef({
-    allTransactions,
-    allBudgets,
-    allRecurring,
-    upiBalance,
-    cashBalance,
-    currencySymbol: settings.currency.symbol,
-  });
-
-  useEffect(() => {
-    latestDataRef.current = {
-      allTransactions,
-      allBudgets,
-      allRecurring,
-      upiBalance,
-      cashBalance,
-      currencySymbol: settings.currency.symbol,
-    };
-  }, [allTransactions, allBudgets, allRecurring, upiBalance, cashBalance, settings.currency.symbol]);
+  const latestDataRef = useRef({ dataset, currencySymbol: settings.currency.symbol });
+  latestDataRef.current = { dataset, currencySymbol: settings.currency.symbol };
 
   /**
    * Execute a mutex-protected Pull -> Merge -> Push cycle and apply reconciled state
    * ONLY when the merged result actually differs from current local state.
    */
   const runReconciledSync = useCallback(async () => {
-    if (!user || isTokenExpired || !navigator.onLine) return false;
+    // Until this user's data has loaded, state is empty or belongs to someone else.
+    if (!user || !isDataReady || isTokenExpired || !navigator.onLine) return false;
 
-    const snap = latestDataRef.current;
-    const result = await performSync(
-      snap.allTransactions,
-      snap.allBudgets,
-      snap.allRecurring,
-      snap.upiBalance,
-      snap.cashBalance,
-      snap.currencySymbol
-    );
+    const { dataset: local, currencySymbol } = latestDataRef.current;
+    const result = await performSync(local, currencySymbol);
+    if (!result.success || !result.merged || !result.namespace) return false;
 
-    if (
-      result.success &&
-      result.mergedTransactions &&
-      result.mergedBudgets &&
-      result.mergedRecurring
-    ) {
-      // Record fingerprint BEFORE applying merged state so the debounced auto-sync
-      // effect does not trigger a redundant follow-up push loop.
-      lastSyncedFingerprintRef.current = computeSyncFingerprint(
-        result.mergedTransactions,
-        result.mergedBudgets,
-        result.mergedRecurring
-      );
-
-      if (result.localChanged?.transactions) {
-        setAllTransactions(result.mergedTransactions);
-      }
-      if (result.localChanged?.budgets) {
-        setAllBudgets(result.mergedBudgets);
-      }
-      if (result.localChanged?.recurring) {
-        setAllRecurring(result.mergedRecurring);
-      }
-      return true;
-    }
-
-    return false;
-  }, [user, isTokenExpired, performSync, setAllTransactions, setAllBudgets, setAllRecurring]);
+    // Record fingerprint BEFORE applying merged state so the debounced auto-sync
+    // effect does not trigger a redundant follow-up push loop.
+    lastSyncedFingerprintRef.current = computeSyncFingerprint(result.merged);
+    if (result.changed) applySyncResult(result.merged, result.namespace);
+    return true;
+  }, [user, isDataReady, isTokenExpired, performSync, applySyncResult]);
 
   useEffect(() => {
     const handleOnline = () => setIsOffline(false);
@@ -125,18 +94,6 @@ const MainApp: React.FC = () => {
     };
   }, []);
 
-  // Smooth Splash Screen Dismissal
-  useEffect(() => {
-    const splash = document.getElementById('splash-screen');
-    if (splash) {
-      const timer = setTimeout(() => {
-        splash.classList.add('splash-fade-out');
-        setTimeout(() => splash.remove(), 500);
-      }, 400);
-      return () => clearTimeout(timer);
-    }
-  }, []);
-
   // Initial Pull-Before-Push Reconciliation on login or new device/domain
   useEffect(() => {
     if (!user) {
@@ -145,7 +102,7 @@ const MainApp: React.FC = () => {
       setIsInitialSyncDone(false);
       return;
     }
-    if (isTokenExpired || !navigator.onLine) return;
+    if (!isDataReady || isTokenExpired || !navigator.onLine) return;
     if (initialSyncAttemptedRef.current === user.id) return;
     initialSyncAttemptedRef.current = user.id;
 
@@ -153,14 +110,14 @@ const MainApp: React.FC = () => {
       lastFocusSyncAtRef.current = Date.now();
       setIsInitialSyncDone(true);
     });
-  }, [user, isTokenExpired, runReconciledSync]);
+  }, [user, isDataReady, isTokenExpired, runReconciledSync]);
 
   // Auto-Sync Debounced Engine: When local state changes and differs from last synced fingerprint
   useEffect(() => {
-    if (!user || isTokenExpired || !navigator.onLine) return;
+    if (!user || !isDataReady || isTokenExpired || !navigator.onLine) return;
     if (!isInitialSyncDone) return;
 
-    const currentFingerprint = computeSyncFingerprint(allTransactions, allBudgets, allRecurring);
+    const currentFingerprint = computeSyncFingerprint(dataset);
     if (currentFingerprint === lastSyncedFingerprintRef.current) {
       return;
     }
@@ -170,7 +127,7 @@ const MainApp: React.FC = () => {
     }, 1500);
 
     return () => clearTimeout(timer);
-  }, [allTransactions, allBudgets, allRecurring, user, isTokenExpired, isInitialSyncDone, runReconciledSync]);
+  }, [dataset, user, isDataReady, isTokenExpired, isInitialSyncDone, runReconciledSync]);
 
   // Sync on Reconnecting Online
   useEffect(() => {
@@ -274,6 +231,26 @@ const MainApp: React.FC = () => {
         </div>
       )}
 
+      {storageError && <Notice tone="error" messages={[storageError]} />}
+      {user && syncInfo.errorMessage && (
+        <Notice
+          tone="error"
+          messages={[syncInfo.errorMessage]}
+          linkUrl={syncInfo.spreadsheetUrl}
+          linkLabel="Open Google Sheet"
+          onDismiss={dismissSyncNotice}
+        />
+      )}
+      {user && syncInfo.warnings && (
+        <Notice
+          tone="warning"
+          messages={syncInfo.warnings}
+          linkUrl={syncInfo.spreadsheetUrl}
+          linkLabel="Open Google Sheet"
+          onDismiss={dismissSyncNotice}
+        />
+      )}
+
       {/* Offline Status Indicator */}
       {isOffline && (
         <div className="fixed bottom-20 left-4 sm:bottom-6 sm:left-6 z-40 px-3.5 py-2 bg-slate-900/95 dark:bg-slate-800/95 text-amber-300 text-xs font-semibold rounded-2xl shadow-xl border border-amber-500/30 backdrop-blur-md flex items-center gap-2 animate-fade-in">
@@ -298,7 +275,13 @@ const MainApp: React.FC = () => {
 
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-8 pb-28 md:pb-8">
-        {activeTab === 'dashboard' && (
+        {!isDataReady && !storageError && (
+          <p className="py-16 text-center text-sm font-medium text-slate-400 dark:text-slate-500" role="status">
+            Loading your data…
+          </p>
+        )}
+
+        {isDataReady && activeTab === 'dashboard' && (
           <OverviewDashboard
             onOpenAddModal={() => {
               setTransactionToEdit(null);
@@ -309,7 +292,7 @@ const MainApp: React.FC = () => {
           />
         )}
 
-        {activeTab === 'transactions' && (
+        {isDataReady && activeTab === 'transactions' && (
           <TransactionList
             onOpenAddModal={() => {
               setTransactionToEdit(null);
@@ -320,13 +303,15 @@ const MainApp: React.FC = () => {
           />
         )}
 
-        {activeTab === 'budgets' && <BudgetManager />}
+        {isDataReady && activeTab === 'accounts' && <AccountManager />}
 
-        {activeTab === 'recurring' && <RecurringManager />}
+        {isDataReady && activeTab === 'budgets' && <BudgetManager />}
 
-        {activeTab === 'analytics' && <AnalyticsReports />}
+        {isDataReady && activeTab === 'recurring' && <RecurringManager />}
 
-        {activeTab === 'settings' && <SettingsView />}
+        {isDataReady && activeTab === 'analytics' && <AnalyticsReports />}
+
+        {activeTab === 'settings' && <SettingsView onNavigateToTab={setActiveTab} />}
       </main>
 
       {/* Mobile Floating Action Button (FAB) */}
@@ -345,7 +330,8 @@ const MainApp: React.FC = () => {
       <footer className="border-t border-slate-200 dark:border-slate-800/80 bg-white dark:bg-slate-900/60 py-5 text-center text-xs text-slate-400 dark:text-slate-500">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-2">
           <p>© {new Date().getFullYear()} TrackWise — Private, Fast, Client-Side Expense Tracker</p>
-          <div className="flex items-center gap-3 text-[11px] text-slate-400 dark:text-slate-500">
+          <LegalLinks />
+          <div className="hidden md:flex items-center gap-3 text-[11px] text-slate-400 dark:text-slate-500">
             <span>Press <kbd className="px-1.5 py-0.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded font-mono text-[10px] text-slate-600 dark:text-slate-300">N</kbd> or <kbd className="px-1.5 py-0.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded font-mono text-[10px] text-slate-600 dark:text-slate-300">Ctrl+K</kbd> for quick transaction</span>
           </div>
         </div>
@@ -353,14 +339,14 @@ const MainApp: React.FC = () => {
 
       {/* Global Transaction Modal */}
       <TransactionModal
-        isOpen={isAddModalOpen}
+        isOpen={isAddModalOpen && isDataReady}
         onClose={handleCloseModal}
         transactionToEdit={transactionToEdit}
       />
 
       {/* CSV Bank Statement Import Modal */}
       <CsvImportModal
-        isOpen={isCsvModalOpen}
+        isOpen={isCsvModalOpen && isDataReady}
         onClose={() => setIsCsvModalOpen(false)}
       />
 
@@ -374,6 +360,12 @@ const MainApp: React.FC = () => {
 };
 
 export function App() {
+  useSplashDismissal();
+
+  // Legal pages work without signing in, and without opening anyone's data.
+  const legalPage = LEGAL_PATHS[window.location.pathname.replace(/\/+$/, '')];
+  if (legalPage) return <LegalPage page={legalPage} />;
+
   return (
     <GoogleAuthProvider>
       <ExpenseProvider>

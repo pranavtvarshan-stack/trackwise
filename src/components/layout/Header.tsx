@@ -21,7 +21,7 @@ interface HeaderProps {
   onOpenAddModal: () => void;
   onNavigateToTab: (tab: string) => void;
   onOpenCsvModal: () => void;
-  onManualSync?: () => Promise<boolean>;
+  onManualSync: () => Promise<boolean>;
 }
 
 export const Header: React.FC<HeaderProps> = ({ onOpenAddModal, onNavigateToTab, onOpenCsvModal, onManualSync }) => {
@@ -31,16 +31,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenAddModal, onNavigateToTab,
     exportCSV, 
     importJSON,
     isDark,
-    toggleTheme,
-    allTransactions,
-    allBudgets,
-    allRecurring,
-    upiBalance,
-    cashBalance,
-    settings,
-    setAllTransactions,
-    setAllBudgets,
-    setAllRecurring
+    toggleTheme
   } = useExpense();
 
   const {
@@ -49,8 +40,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenAddModal, onNavigateToTab,
     reconnectSync,
     isTokenExpired,
     loginWithGoogle,
-    logout,
-    performSync
+    logout
   } = useGoogleAuth();
 
   const [showExportMenu, setShowExportMenu] = useState(false);
@@ -92,29 +82,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenAddModal, onNavigateToTab,
   const handleManualSync = async () => {
     setManualSyncing(true);
     try {
-      if (onManualSync) {
-        await onManualSync();
-      } else {
-        const result = await performSync(
-          allTransactions,
-          allBudgets,
-          allRecurring,
-          upiBalance,
-          cashBalance,
-          settings.currency.symbol
-        );
-        if (result.success) {
-          if (result.localChanged?.transactions && result.mergedTransactions) {
-            setAllTransactions(result.mergedTransactions);
-          }
-          if (result.localChanged?.budgets && result.mergedBudgets) {
-            setAllBudgets(result.mergedBudgets);
-          }
-          if (result.localChanged?.recurring && result.mergedRecurring) {
-            setAllRecurring(result.mergedRecurring);
-          }
-        }
-      }
+      await onManualSync();
     } catch (err) {
       console.error('Manual sync failed:', err);
     } finally {
@@ -175,10 +143,19 @@ export const Header: React.FC<HeaderProps> = ({ onOpenAddModal, onNavigateToTab,
                     <AlertTriangle size={12} className="text-amber-600 dark:text-amber-400" />
                     <span>Reconnect</span>
                   </button>
-                ) : (
+                ) : syncInfo.syncState === 'error' ? (
+                  <button
+                    onClick={handleManualSync}
+                    className="flex items-center gap-1 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200/80 dark:border-rose-800/80 text-rose-700 dark:text-rose-300 text-[11px] font-bold shadow-2xs transition hover:bg-rose-100"
+                    title={`${syncInfo.errorMessage || 'Google Sheets sync failed.'} Tap to try again.`}
+                  >
+                    <AlertTriangle size={12} />
+                    <span>Not synced</span>
+                  </button>
+                ) : !syncInfo.lastSyncedAt ? null : (
                   <div 
                     className="hidden lg:flex items-center gap-1 px-2 py-1 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/60 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold"
-                    title={`Google Sheet Synced at ${syncInfo.lastSyncedAt ? new Date(syncInfo.lastSyncedAt).toLocaleTimeString() : 'Recently'}`}
+                    title={`Google Sheet Synced at ${new Date(syncInfo.lastSyncedAt).toLocaleTimeString()}`}
                   >
                     <Check size={12} className="text-emerald-600 dark:text-emerald-400" />
                     <span>Synced</span>

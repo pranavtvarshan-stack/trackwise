@@ -1,8 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { 
   Search, 
-  Filter, 
-  ArrowUpDown, 
   Plus, 
   Upload,
   Trash2, 
@@ -11,15 +9,15 @@ import {
   Tag as TagIcon,
   X,
   FileSpreadsheet,
-  RotateCcw,
-  Smartphone,
-  Banknote
+  RotateCcw
 } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
-import { Transaction, PaymentMethod } from '../../types';
-import { PAYMENT_METHODS } from '../../constants/defaults';
-import { formatCurrency, formatDateDisplay, normalizePaymentMethod } from '../../utils/formatters';
+import { FilterState, Transaction } from '../../types';
+import { balanceEffect } from '../../utils/accounts';
+import { formatCurrency, formatDateDisplay, paymentMethodLabel, roundMoney } from '../../utils/formatters';
+import { AccountFilter } from '../common/AccountFilter';
 import { CategoryIcon } from '../common/CategoryIcon';
+import { useTransactionDisplay } from '../common/useTransactionDisplay';
 
 interface TransactionListProps {
   onOpenAddModal: () => void;
@@ -46,9 +44,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
 
   const [previewReceiptUrl, setPreviewReceiptUrl] = useState<string | null>(null);
 
-  const categoryMap = useMemo(() => {
-    return new Map(categories.map((c) => [c.id, c]));
-  }, [categories]);
+  const display = useTransactionDisplay();
 
   // Group filtered transactions by date
   const groupedTransactions = useMemo(() => {
@@ -65,11 +61,9 @@ export const TransactionList: React.FC<TransactionListProps> = ({
       date,
       displayDate: formatDateDisplay(date),
       items,
-      dayTotal: items.reduce((acc, curr) => {
-        return curr.type === 'income' ? acc + curr.amount : acc - curr.amount;
-      }, 0),
+      dayTotal: roundMoney(items.reduce((sum, tx) => sum + balanceEffect(tx, filters.accountId), 0)),
     }));
-  }, [filteredTransactions]);
+  }, [filteredTransactions, filters.accountId]);
 
   const handleDelete = (id: string, title: string) => {
     if (confirm(`Are you sure you want to delete "${title}"?`)) {
@@ -79,6 +73,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
 
   const hasActiveFilters = 
     filters.searchQuery !== '' || 
+    filters.accountId !== 'all' ||
     filters.categoryId !== 'all' || 
     filters.paymentMethod !== 'all' || 
     filters.type !== 'all' ||
@@ -94,7 +89,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500" size={17} />
             <input
               type="text"
-              placeholder="Search by title, description, notes, or tags..."
+              placeholder="Search by title, notes, or tags..."
               value={filters.searchQuery}
               onChange={(e) => setFilters((prev) => ({ ...prev, searchQuery: e.target.value }))}
               className="w-full pl-10 pr-4 py-2 bg-slate-50/80 dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700/80 text-slate-900 dark:text-white rounded-xl text-xs sm:text-sm outline-none focus:bg-white dark:focus:bg-slate-800 focus:ring-4 focus:ring-indigo-500/10 focus:border-indigo-500 transition-all font-medium placeholder-slate-400 dark:placeholder-slate-500"
@@ -140,12 +135,14 @@ export const TransactionList: React.FC<TransactionListProps> = ({
         </div>
 
         {/* Filter Dropdowns Grid */}
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+          <AccountFilter className="w-full" />
+
           {/* Period Filter */}
           <div>
             <select
               value={filters.dateRange}
-              onChange={(e) => setFilters((prev) => ({ ...prev, dateRange: e.target.value as any }))}
+              onChange={(e) => setFilters((prev) => ({ ...prev, dateRange: e.target.value as FilterState['dateRange'] }))}
               className="w-full p-2 bg-indigo-50/70 dark:bg-indigo-950/60 border border-indigo-200/80 dark:border-indigo-800/80 rounded-xl font-bold text-indigo-900 dark:text-indigo-300 outline-none"
             >
               <option value="this_month">Period: This Month</option>
@@ -161,12 +158,13 @@ export const TransactionList: React.FC<TransactionListProps> = ({
           <div>
             <select
               value={filters.type}
-              onChange={(e) => setFilters((prev) => ({ ...prev, type: e.target.value as any }))}
+              onChange={(e) => setFilters((prev) => ({ ...prev, type: e.target.value as FilterState['type'] }))}
               className="w-full p-2 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/80 rounded-xl font-medium text-slate-700 dark:text-slate-300 outline-none"
             >
               <option value="all">All Types</option>
               <option value="expense">Expenses Only</option>
               <option value="income">Income Only</option>
+              <option value="transfer">Transfers Only</option>
             </select>
           </div>
 
@@ -193,9 +191,12 @@ export const TransactionList: React.FC<TransactionListProps> = ({
               onChange={(e) => setFilters((prev) => ({ ...prev, paymentMethod: e.target.value }))}
               className="w-full p-2 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/80 rounded-xl font-medium text-slate-700 dark:text-slate-300 outline-none"
             >
-              <option value="all">All Wallets</option>
-              <option value="UPI">⚡ UPI / Online</option>
-              <option value="Cash">💵 Liquid Cash</option>
+              <option value="all">All Payment Methods</option>
+              {paymentMethods.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -203,7 +204,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
           <div>
             <select
               value={filters.sortBy}
-              onChange={(e) => setFilters((prev) => ({ ...prev, sortBy: e.target.value as any }))}
+              onChange={(e) => setFilters((prev) => ({ ...prev, sortBy: e.target.value as FilterState['sortBy'] }))}
               className="w-full p-2 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/80 rounded-xl font-medium text-slate-700 dark:text-slate-300 outline-none"
             >
               <option value="date_desc">Date: Newest First</option>
@@ -284,8 +285,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
               {/* Transactions in Date Group */}
               <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
                 {group.items.map((tx) => {
-                  const cat = categoryMap.get(tx.categoryId);
-                  const isExpense = tx.type === 'expense';
+                  const view = display(tx);
 
                   return (
                     <div
@@ -296,12 +296,9 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                       <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
                         <div
                           className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center flex-shrink-0"
-                          style={{
-                            backgroundColor: `${cat?.color || '#94a3b8'}20`,
-                            color: cat?.color || '#64748b',
-                          }}
+                          style={{ backgroundColor: `${view.color}20`, color: view.color }}
                         >
-                          <CategoryIcon name={cat?.icon || 'Tag'} size={18} className="sm:w-5 sm:h-5" />
+                          <CategoryIcon name={view.icon} size={18} className="sm:w-5 sm:h-5" />
                         </div>
 
                         <div className="min-w-0">
@@ -321,18 +318,16 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                           </div>
 
                           <div className="flex flex-wrap items-center gap-x-1.5 sm:gap-x-2 gap-y-0.5 mt-0.5 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
-                            <span className="font-medium text-slate-600 dark:text-slate-300">{cat?.name || 'Uncategorized'}</span>
+                            <span className="font-medium text-slate-600 dark:text-slate-300">{view.categoryName}</span>
                             <span>•</span>
-                            {normalizePaymentMethod(tx.paymentMethod) === 'Cash' ? (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-md font-bold text-[10px] bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/60 dark:border-emerald-800/60">
-                                <Banknote size={10} />
-                                Cash
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-md font-bold text-[10px] bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/60 dark:border-indigo-800/60">
-                                <Smartphone size={10} />
-                                UPI
-                              </span>
+                            <span className="inline-flex items-center px-1.5 rounded-md font-bold text-[10px] bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/60 dark:border-indigo-800/60">
+                              {view.accountLabel}
+                            </span>
+                            {tx.type !== 'transfer' && (
+                              <>
+                                <span>•</span>
+                                <span>{paymentMethodLabel(tx.paymentMethod, paymentMethods)}</span>
+                              </>
                             )}
 
                             {tx.notes && (
@@ -366,12 +361,9 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                       <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
                         <div className="text-right">
                           <span
-                            className={`text-sm sm:text-base font-bold tracking-tight ${
-                              isExpense ? 'text-slate-900 dark:text-white' : 'text-emerald-600 dark:text-emerald-400'
-                            }`}
+                            className={`text-sm sm:text-base font-bold tracking-tight ${view.amountClass}`}
                           >
-                            {isExpense ? '-' : '+'}
-                            {formatCurrency(tx.amount, settings.currency, settings.showDecimals)}
+                            {view.amountText}
                           </span>
                         </div>
 

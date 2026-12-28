@@ -10,16 +10,16 @@ import {
   ChevronRight,
   ChevronDown,
   X,
-  Filter,
-  Smartphone,
-  Banknote,
-  ExternalLink,
   Plus
 } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
-import { formatCurrency, formatDateDisplay, formatPercentage, normalizePaymentMethod } from '../../utils/formatters';
-import { DateRangePreset } from '../../types';
+import { formatCurrency, formatDateDisplay, formatPercentage } from '../../utils/formatters';
+import { DateRangePreset, Transaction } from '../../types';
+import { AccountFilter } from '../common/AccountFilter';
 import { CategoryIcon } from '../common/CategoryIcon';
+import { useTransactionDisplay } from '../common/useTransactionDisplay';
+import { computeAccountActivity } from '../../utils/accounts';
+import { AccountStrip } from './AccountStrip';
 import { 
   ResponsiveContainer, 
   BarChart, 
@@ -32,12 +32,12 @@ import {
   Cell,
   Legend
 } from 'recharts';
-import { format, parseISO, subMonths } from 'date-fns';
+import { format, parseISO } from 'date-fns';
 
 interface OverviewDashboardProps {
   onOpenAddModal: () => void;
   onNavigateToTab: (tab: string) => void;
-  onEditTransaction: (tx: any) => void;
+  onEditTransaction: (tx: Transaction) => void;
 }
 
 const DATE_RANGE_OPTIONS: { id: DateRangePreset; label: string }[] = [
@@ -66,10 +66,14 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
     netSavings, 
     savingsRate,
     topSpendingCategory,
-    upiBalance,
-    cashBalance,
+    accounts,
+    accountBalances,
+    totalBalance,
+    accountTransactions,
     isDark
   } = useExpense();
+  const display = useTransactionDisplay();
+  const balance = filters.accountId === 'all' ? totalBalance : accountBalances.get(filters.accountId) ?? 0;
 
   // Category map
   const categoryMap = useMemo(() => {
@@ -97,11 +101,12 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
       .sort((a, b) => b.value - a.value);
   }, [filteredTransactions, categoryMap]);
 
-  // Chart Data: Monthly Cashflow Trend (Past 6 months based on all transactions)
+  // Chart Data: Monthly Cashflow Trend (past 6 months, for the selected account)
   const cashflowTrendData = useMemo(() => {
     const monthMap: Record<string, { month: string; income: number; expense: number; rawDate: string }> = {};
 
-    transactions.forEach((tx) => {
+    accountTransactions.forEach((tx) => {
+      if (tx.type === 'transfer') return;
       try {
         const d = parseISO(tx.date);
         const key = format(d, 'yyyy-MM');
@@ -113,7 +118,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
 
         if (tx.type === 'income') {
           monthMap[key].income += tx.amount;
-        } else {
+        } else if (tx.type === 'expense') {
           monthMap[key].expense += tx.amount;
         }
       } catch {
@@ -128,7 +133,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
     return sortedMonths.length > 0
       ? sortedMonths
       : [{ month: format(new Date(), 'MMM yy'), income: 0, expense: 0, rawDate: '' }];
-  }, [transactions]);
+  }, [accountTransactions]);
 
   // Compute spend for current month budgets
   const budgetStatusList = useMemo(() => {
@@ -164,38 +169,8 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
   const overBudgets = budgetStatusList.filter((b) => b.isOver);
   const warningBudgets = budgetStatusList.filter((b) => b.isWarning && !b.isOver);
 
-  // Month-over-Month Expense Comparison
-  const momExpenseChange = useMemo(() => {
-    const now = new Date();
-    const thisMonthKey = format(now, 'yyyy-MM');
-    const lastMonthKey = format(subMonths(now, 1), 'yyyy-MM');
-
-    let thisMonthTotal = 0;
-    let lastMonthTotal = 0;
-
-    transactions.forEach((tx) => {
-      if (tx.type === 'expense') {
-        if (tx.date.startsWith(thisMonthKey)) {
-          thisMonthTotal += tx.amount;
-        } else if (tx.date.startsWith(lastMonthKey)) {
-          lastMonthTotal += tx.amount;
-        }
-      }
-    });
-
-    if (lastMonthTotal === 0) return null;
-    const diff = thisMonthTotal - lastMonthTotal;
-    const percentChange = (diff / lastMonthTotal) * 100;
-    return {
-      diff,
-      percentChange: Math.round(percentChange * 10) / 10,
-      isHigher: diff > 0,
-    };
-  }, [transactions]);
-
   // Expansion and Drill-down State
   const [expandedCard, setExpandedCard] = useState<'savings' | 'income' | 'expense' | 'category' | null>(null);
-  const [walletTab, setWalletTab] = useState<'all' | 'upi' | 'cash'>('all');
   const expandedPanelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -229,47 +204,14 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
     return budgetStatusList.find((b) => b.categoryId === topSpendingCategory.category?.id);
   }, [budgetStatusList, topSpendingCategory]);
 
-  // Wallet in-period split stats
-  const walletStats = useMemo(() => {
-    let periodUpiIncome = 0;
-    let periodUpiExpense = 0;
-    let periodCashIncome = 0;
-    let periodCashExpense = 0;
-
-    filteredTransactions.forEach((tx) => {
-      const isUpi = normalizePaymentMethod(tx.paymentMethod) === 'UPI';
-      if (tx.type === 'income') {
-        if (isUpi) periodUpiIncome += tx.amount;
-        else periodCashIncome += tx.amount;
-      } else {
-        if (isUpi) periodUpiExpense += tx.amount;
-        else periodCashExpense += tx.amount;
-      }
+  // Spending split by account for the active period
+  const expensesByAccount = useMemo(() => {
+    const activity = computeAccountActivity(expenseTransactions);
+    return accounts.flatMap((a) => {
+      const spent = activity.get(a.id)?.expense ?? 0;
+      return spent > 0 ? [{ id: a.id, name: a.name, spent }] : [];
     });
-
-    return {
-      periodUpiIncome,
-      periodUpiExpense,
-      periodUpiNet: periodUpiIncome - periodUpiExpense,
-      periodCashIncome,
-      periodCashExpense,
-      periodCashNet: periodCashIncome - periodCashExpense,
-    };
-  }, [filteredTransactions]);
-
-  const upiTransactions = useMemo(() => {
-    return filteredTransactions.filter((tx) => normalizePaymentMethod(tx.paymentMethod) === 'UPI');
-  }, [filteredTransactions]);
-
-  const cashTransactions = useMemo(() => {
-    return filteredTransactions.filter((tx) => normalizePaymentMethod(tx.paymentMethod) === 'Cash');
-  }, [filteredTransactions]);
-
-  const savingsTransactions = useMemo(() => {
-    if (walletTab === 'upi') return upiTransactions;
-    if (walletTab === 'cash') return cashTransactions;
-    return filteredTransactions;
-  }, [filteredTransactions, upiTransactions, cashTransactions, walletTab]);
+  }, [expenseTransactions, accounts]);
 
   const incomeByCategory = useMemo(() => {
     const map: Record<string, { categoryName: string; amount: number; color: string }> = {};
@@ -289,11 +231,8 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
   }, [incomeTransactions, categoryMap]);
 
   // Reusable transaction row renderer for expanded lists
-  const renderTransactionRow = (tx: (typeof filteredTransactions)[0]) => {
-    const cat = categoryMap.get(tx.categoryId);
-    const isExpense = tx.type === 'expense';
-    const isUpi = normalizePaymentMethod(tx.paymentMethod) === 'UPI';
-
+  const renderTransactionRow = (tx: Transaction) => {
+    const view = display(tx);
     return (
       <div
         key={tx.id}
@@ -304,48 +243,24 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
         <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
           <div
             className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 shadow-2xs"
-            style={{
-              backgroundColor: `${cat?.color || '#94a3b8'}20`,
-              color: cat?.color || '#64748b',
-            }}
+            style={{ backgroundColor: `${view.color}20`, color: view.color }}
           >
-            <CategoryIcon name={cat?.icon || 'Tag'} size={17} />
+            <CategoryIcon name={view.icon} size={17} />
           </div>
           <div className="min-w-0">
             <p className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 truncate group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
               {tx.title}
             </p>
-            <div className="flex items-center gap-1.5 text-[10px] sm:text-[11px] text-slate-400 dark:text-slate-500">
-              <span className="font-medium text-slate-600 dark:text-slate-400 truncate max-w-[90px] sm:max-w-none">
-                {cat?.name || 'Uncategorized'}
-              </span>
-              <span>•</span>
-              <span className="whitespace-nowrap">{formatDateDisplay(tx.date)}</span>
-            </div>
-          </div>
-        </div>
-        <div className="text-right flex-shrink-0 flex items-center gap-2">
-          <span
-            className={`inline-flex items-center gap-1 text-[9px] sm:text-[10px] font-extrabold uppercase px-1.5 sm:px-2 py-0.5 rounded-md border ${
-              isUpi
-                ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200/60 dark:border-indigo-800/50'
-                : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200/60 dark:border-emerald-800/50'
-            }`}
-          >
-            {isUpi ? <Smartphone size={10} /> : <Banknote size={10} />}
-            <span>{isUpi ? 'UPI' : 'Cash'}</span>
-          </span>
-          <div className="text-right min-w-[65px] sm:min-w-[80px]">
-            <p
-              className={`text-xs sm:text-sm font-black tracking-tight ${
-                isExpense ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'
-              }`}
-            >
-              {isExpense ? '-' : '+'}
-              {formatCurrency(tx.amount, settings.currency, settings.showDecimals)}
+            <p className="text-[10px] sm:text-[11px] text-slate-400 dark:text-slate-500 truncate">
+              <span className="font-medium text-slate-600 dark:text-slate-400">{view.categoryName}</span>
+              {' • '}
+              {formatDateDisplay(tx.date)}
+              {' • '}
+              {view.accountLabel}
             </p>
           </div>
         </div>
+        <p className={`flex-shrink-0 text-xs sm:text-sm font-black tracking-tight ${view.amountClass}`}>{view.amountText}</p>
       </div>
     );
   };
@@ -355,7 +270,8 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
       {/* Date Range Selector Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl p-2.5 sm:p-3 rounded-2xl border border-slate-200/70 dark:border-slate-800/80 shadow-[0_2px_12px_rgba(0,0,0,0.03)]">
         <div className="flex items-center gap-2 text-xs font-bold text-slate-500 dark:text-slate-400 px-2">
-          <Calendar size={15} className="text-indigo-600 dark:text-indigo-400" />
+          <AccountFilter className="max-w-[60vw] sm:max-w-[220px]" />
+          <Calendar size={15} className="text-indigo-600 dark:text-indigo-400 ml-1" />
           <span>Period:</span>
         </div>
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
@@ -400,14 +316,13 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
         </div>
       )}
 
+      <AccountStrip onManageAccounts={() => onNavigateToTab('accounts')} />
+
       {/* Top Stat Cards - Expandable in both Mobile and Desktop */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {/* Net Savings / Balance */}
         <div
-          onClick={() => {
-            setExpandedCard((prev) => (prev === 'savings' ? null : 'savings'));
-            setWalletTab('all');
-          }}
+          onClick={() => setExpandedCard((prev) => (prev === 'savings' ? null : 'savings'))}
           className={`bg-white/90 dark:bg-slate-900/80 backdrop-blur-md p-4 sm:p-5 rounded-2xl border transition-all duration-200 hover:-translate-y-0.5 cursor-pointer group ${
             expandedCard === 'savings'
               ? 'border-indigo-500 dark:border-indigo-500 ring-2 ring-indigo-500/30 shadow-md'
@@ -460,65 +375,11 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
             </div>
           </div>
 
-          {/* Split Wallets (UPI vs Liquid Cash) - Clean vertical layout with ample breathing room */}
-          <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800/80 flex flex-col gap-1.5">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setExpandedCard('savings');
-                setWalletTab('upi');
-              }}
-              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl transition-all duration-150 active:scale-95 text-left ${
-                expandedCard === 'savings' && walletTab === 'upi'
-                  ? 'bg-indigo-100/90 dark:bg-indigo-900/60 border border-indigo-500 shadow-xs'
-                  : 'bg-indigo-50/70 dark:bg-indigo-950/50 border border-indigo-100/70 dark:border-indigo-900/40 hover:bg-indigo-100/50 dark:hover:bg-indigo-900/40'
-              }`}
-              title="Click to view UPI breakdown"
-            >
-              <div className="flex items-center gap-2 flex-shrink-0">
-                <div className="w-5 h-5 rounded-lg bg-indigo-600 text-white flex items-center justify-center flex-shrink-0 shadow-2xs">
-                  <Smartphone size={11} />
-                </div>
-                <span className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
-                  UPI
-                </span>
-              </div>
-              <span className="text-xs font-black text-slate-900 dark:text-white tabular-nums pl-2">
-                {formatCurrency(upiBalance, settings.currency, settings.showDecimals)}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setExpandedCard('savings');
-                setWalletTab('cash');
-              }}
-              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl transition-all duration-150 active:scale-95 text-left ${
-                expandedCard === 'savings' && walletTab === 'cash'
-                  ? 'bg-emerald-100/90 dark:bg-emerald-900/60 border border-emerald-500 shadow-xs'
-                  : 'bg-emerald-50/70 dark:bg-emerald-950/50 border border-emerald-100/70 dark:border-emerald-900/40 hover:bg-emerald-100/50 dark:hover:bg-emerald-900/40'
-              }`}
-              title="Click to view Cash breakdown"
-            >
-              <div className="flex items-center gap-2 flex-shrink-0">
-                <div className="w-5 h-5 rounded-lg bg-emerald-600 text-white flex items-center justify-center flex-shrink-0 shadow-2xs">
-                  <Banknote size={11} />
-                </div>
-                <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
-                  Cash
-                </span>
-              </div>
-              <span
-                className={`text-xs font-black tabular-nums pl-2 ${
-                  cashBalance < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'
-                }`}
-              >
-                {formatCurrency(cashBalance, settings.currency, settings.showDecimals)}
-              </span>
-            </button>
+          <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2 text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400">
+            <span>{filters.accountId === 'all' ? 'Total Balance' : 'Account Balance'}</span>
+            <span className={`font-black tabular-nums truncate ${balance < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'}`}>
+              {formatCurrency(balance, settings.currency, settings.showDecimals)}
+            </span>
           </div>
         </div>
 
@@ -651,7 +512,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
           ref={expandedPanelRef}
           className="w-full bg-white/95 dark:bg-slate-900/90 backdrop-blur-xl p-4 sm:p-6 rounded-2xl border-2 border-indigo-500/30 dark:border-indigo-500/40 shadow-xl animate-fade-in transition-all"
         >
-          {/* Card 1: Net Savings & Wallet Breakdown */}
+          {/* Card 1: Net Savings */}
           {expandedCard === 'savings' && (
             <div className="space-y-4">
               <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
@@ -661,10 +522,10 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                   </div>
                   <div>
                     <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
-                      Wallet & Savings Breakdown
+                      Period Activity ({filteredTransactions.length})
                     </h3>
                     <p className="text-[11px] sm:text-xs text-slate-400 dark:text-slate-500">
-                      Live balances and account activity for the active period
+                      Everything that makes up your net savings. Transfers are shown but not counted.
                     </p>
                   </div>
                 </div>
@@ -677,160 +538,14 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                 </button>
               </div>
 
-              {/* Both Wallet Cards Side-by-side */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {/* UPI Wallet Card */}
-                <div
-                  onClick={() => setWalletTab('upi')}
-                  className={`p-3.5 rounded-2xl border transition cursor-pointer ${
-                    walletTab === 'upi'
-                      ? 'bg-indigo-50/90 dark:bg-indigo-950/60 border-indigo-400 dark:border-indigo-600 ring-2 ring-indigo-500/20'
-                      : 'bg-slate-50/70 dark:bg-slate-800/50 border-slate-200/70 dark:border-slate-700/60 hover:bg-slate-100/60 dark:hover:bg-slate-800/80'
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-2">
-                    <div className="flex items-center gap-2">
-                      <div className="w-6 h-6 rounded-lg bg-indigo-600 text-white flex items-center justify-center shadow-2xs">
-                        <Smartphone size={13} />
-                      </div>
-                      <span className="text-xs font-bold text-indigo-700 dark:text-indigo-300">UPI / Online Balance</span>
-                    </div>
-                    <span className="text-xs font-black text-slate-900 dark:text-white">
-                      {formatCurrency(upiBalance, settings.currency, settings.showDecimals)}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-200/50 dark:border-slate-700/50 text-[10px] sm:text-[11px]">
-                    <div>
-                      <p className="text-slate-400 dark:text-slate-500">Period In</p>
-                      <p className="font-extrabold text-emerald-600 dark:text-emerald-400 truncate">
-                        +{formatCurrency(walletStats.periodUpiIncome, settings.currency, false)}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-slate-400 dark:text-slate-500">Period Out</p>
-                      <p className="font-extrabold text-rose-600 dark:text-rose-400 truncate">
-                        -{formatCurrency(walletStats.periodUpiExpense, settings.currency, false)}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-slate-400 dark:text-slate-500">Period Net</p>
-                      <p
-                        className={`font-extrabold truncate ${
-                          walletStats.periodUpiNet >= 0
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : 'text-rose-600 dark:text-rose-400'
-                        }`}
-                      >
-                        {formatCurrency(walletStats.periodUpiNet, settings.currency, false)}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Cash Wallet Card */}
-                <div
-                  onClick={() => setWalletTab('cash')}
-                  className={`p-3.5 rounded-2xl border transition cursor-pointer ${
-                    walletTab === 'cash'
-                      ? 'bg-emerald-50/90 dark:bg-emerald-950/60 border-emerald-400 dark:border-emerald-600 ring-2 ring-emerald-500/20'
-                      : 'bg-slate-50/70 dark:bg-slate-800/50 border-slate-200/70 dark:border-slate-700/60 hover:bg-slate-100/60 dark:hover:bg-slate-800/80'
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-2">
-                    <div className="flex items-center gap-2">
-                      <div className="w-6 h-6 rounded-lg bg-emerald-600 text-white flex items-center justify-center shadow-2xs">
-                        <Banknote size={13} />
-                      </div>
-                      <span className="text-xs font-bold text-emerald-700 dark:text-emerald-300">Cash in Hand</span>
-                    </div>
-                    <span
-                      className={`text-xs font-black ${
-                        cashBalance < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'
-                      }`}
-                    >
-                      {formatCurrency(cashBalance, settings.currency, settings.showDecimals)}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-200/50 dark:border-slate-700/50 text-[10px] sm:text-[11px]">
-                    <div>
-                      <p className="text-slate-400 dark:text-slate-500">Period In</p>
-                      <p className="font-extrabold text-emerald-600 dark:text-emerald-400 truncate">
-                        +{formatCurrency(walletStats.periodCashIncome, settings.currency, false)}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-slate-400 dark:text-slate-500">Period Out</p>
-                      <p className="font-extrabold text-rose-600 dark:text-rose-400 truncate">
-                        -{formatCurrency(walletStats.periodCashExpense, settings.currency, false)}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-slate-400 dark:text-slate-500">Period Net</p>
-                      <p
-                        className={`font-extrabold truncate ${
-                          walletStats.periodCashNet >= 0
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : 'text-rose-600 dark:text-rose-400'
-                        }`}
-                      >
-                        {formatCurrency(walletStats.periodCashNet, settings.currency, false)}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Filter Tabs */}
-              <div className="flex items-center justify-between pt-1">
-                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                  <button
-                    onClick={() => setWalletTab('all')}
-                    className={`px-3 py-1 rounded-xl text-xs font-bold transition active:scale-95 ${
-                      walletTab === 'all'
-                        ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-2xs'
-                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
-                    }`}
-                  >
-                    All ({filteredTransactions.length})
-                  </button>
-                  <button
-                    onClick={() => setWalletTab('upi')}
-                    className={`px-3 py-1 rounded-xl text-xs font-bold transition active:scale-95 ${
-                      walletTab === 'upi'
-                        ? 'bg-indigo-600 text-white shadow-2xs'
-                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
-                    }`}
-                  >
-                    UPI ({upiTransactions.length})
-                  </button>
-                  <button
-                    onClick={() => setWalletTab('cash')}
-                    className={`px-3 py-1 rounded-xl text-xs font-bold transition active:scale-95 ${
-                      walletTab === 'cash'
-                        ? 'bg-emerald-600 text-white shadow-2xs'
-                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
-                    }`}
-                  >
-                    Cash ({cashTransactions.length})
-                  </button>
-                </div>
-                <button
-                  onClick={() => onNavigateToTab('transactions')}
-                  className="text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 whitespace-nowrap ml-2"
-                >
-                  <span>Ledger</span>
-                  <ExternalLink size={12} />
-                </button>
-              </div>
-
               {/* Transactions List */}
               <div className="max-h-72 overflow-y-auto space-y-1 divide-y divide-slate-100 dark:divide-slate-800/80 pr-1">
-                {savingsTransactions.length === 0 ? (
+                {filteredTransactions.length === 0 ? (
                   <div className="py-8 text-center text-slate-400 dark:text-slate-500 text-xs">
-                    No transactions found for this wallet selection in this period.
+                    No transactions found for this period.
                   </div>
                 ) : (
-                  savingsTransactions.map((tx) => renderTransactionRow(tx))
+                  filteredTransactions.map((tx) => renderTransactionRow(tx))
                 )}
               </div>
             </div>
@@ -934,23 +649,22 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                 </button>
               </div>
 
-              {/* Quick Split Pills */}
-              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1">
-                <div className="px-2.5 py-1 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/50 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 border border-indigo-100 dark:border-indigo-900/40 flex items-center gap-1.5 whitespace-nowrap">
-                  <Smartphone size={12} />
-                  <span>UPI Expenses:</span>
-                  <span className="font-extrabold text-rose-600 dark:text-rose-400">
-                    {formatCurrency(walletStats.periodUpiExpense, settings.currency, settings.showDecimals)}
-                  </span>
+              {/* Spending by account */}
+              {expensesByAccount.length > 1 && (
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1">
+                  {expensesByAccount.map((a) => (
+                    <div
+                      key={a.id}
+                      className="px-2.5 py-1 rounded-xl bg-slate-100/80 dark:bg-slate-800/80 text-[11px] font-bold text-slate-700 dark:text-slate-300 border border-slate-200/50 dark:border-slate-700/50 whitespace-nowrap"
+                    >
+                      {a.name}:{' '}
+                      <span className="font-extrabold text-rose-600 dark:text-rose-400">
+                        {formatCurrency(a.spent, settings.currency, settings.showDecimals)}
+                      </span>
+                    </div>
+                  ))}
                 </div>
-                <div className="px-2.5 py-1 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/50 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 border border-emerald-100 dark:border-emerald-900/40 flex items-center gap-1.5 whitespace-nowrap">
-                  <Banknote size={12} />
-                  <span>Cash Expenses:</span>
-                  <span className="font-extrabold text-rose-600 dark:text-rose-400">
-                    {formatCurrency(walletStats.periodCashExpense, settings.currency, settings.showDecimals)}
-                  </span>
-                </div>
-              </div>
+              )}
 
               {/* Transactions List */}
               <div className="max-h-72 overflow-y-auto space-y-1 divide-y divide-slate-100 dark:divide-slate-800/80 pr-1">
@@ -1233,50 +947,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
             </div>
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
-              {filteredTransactions.slice(0, 6).map((tx) => {
-                const cat = categoryMap.get(tx.categoryId);
-                const isExpense = tx.type === 'expense';
-                return (
-                  <div
-                    key={tx.id}
-                    onClick={() => onEditTransaction(tx)}
-                    className="py-3 flex items-center justify-between gap-3 hover:bg-slate-50/80 dark:hover:bg-slate-800/50 -mx-2 px-3 rounded-xl cursor-pointer transition-colors duration-150"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div
-                        className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 shadow-2xs"
-                        style={{
-                          backgroundColor: `${cat?.color || '#94a3b8'}20`,
-                          color: cat?.color || '#64748b',
-                        }}
-                      >
-                        <CategoryIcon name={cat?.icon || 'Tag'} size={18} />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-bold text-slate-800 dark:text-slate-200 truncate">{tx.title}</p>
-                        <div className="flex items-center gap-2 text-xs text-slate-400 dark:text-slate-500">
-                          <span className="font-medium text-slate-500 dark:text-slate-400">{cat?.name || 'Uncategorized'}</span>
-                          <span>•</span>
-                          <span>{formatDateDisplay(tx.date)}</span>
-                        </div>
-                      </div>
-                    </div>
-                    <div className="text-right flex-shrink-0">
-                      <p
-                        className={`text-sm font-bold tracking-tight ${
-                          isExpense ? 'text-slate-900 dark:text-white' : 'text-emerald-600 dark:text-emerald-400'
-                        }`}
-                      >
-                        {isExpense ? '-' : '+'}
-                        {formatCurrency(tx.amount, settings.currency, settings.showDecimals)}
-                      </p>
-                      <span className="text-[10px] uppercase font-bold tracking-wider text-slate-400 dark:text-slate-500">
-                        {tx.paymentMethod.replace('_', ' ')}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
+              {filteredTransactions.slice(0, 6).map(renderTransactionRow)}
             </div>
           )}
         </div>
@@ -1287,7 +958,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
             <div className="flex items-center justify-between mb-4">
               <div>
                 <h3 className="text-base font-extrabold text-slate-900 dark:text-white tracking-tight">Budget Progress</h3>
-                <p className="text-xs text-slate-400 dark:text-slate-500 font-medium">Monthly category limit tracker</p>
+                <p className="text-xs text-slate-400 dark:text-slate-500 font-medium">Monthly limits across all accounts</p>
               </div>
               <button
                 onClick={() => onNavigateToTab('budgets')}

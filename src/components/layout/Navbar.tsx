@@ -5,7 +5,8 @@ import {
   PiggyBank, 
   Repeat, 
   BarChart3, 
-  Settings 
+  Settings,
+  Landmark
 } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
 
@@ -23,6 +24,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
   const navItems = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'transactions', label: 'Transactions', icon: ReceiptText, count: transactions.length },
+    { id: 'accounts', label: 'Accounts', icon: Landmark },
     { id: 'budgets', label: 'Budgets', icon: PiggyBank },
     { id: 'recurring', label: 'Subscriptions & Bills', icon: Repeat, badge: dueBillsCount > 0 ? dueBillsCount : null },
     { id: 'analytics', label: 'Analytics & Insights', icon: BarChart3 },
