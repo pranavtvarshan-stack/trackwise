@@ -1,6 +1,7 @@
 import { SyncDataset, SyncMeta, UserSettings } from '../types';
 import { isIsoDate } from './dates';
-import { normalizeDataset } from './idbStorage';
+import { GUEST_NAMESPACE, loadRawDatasets, normalizeDataset } from './idbStorage';
+import { getStoredSettings } from './storage';
 import { mergeEntityCollections, parseRev } from '../services/sheets/merge';
 
 const active = <T extends SyncMeta>(items: T[]): T[] => items.filter((item) => !item.isDeleted);
@@ -21,6 +22,44 @@ export function createBackup(data: SyncDataset, settings: UserSettings): string 
     null,
     2
   );
+}
+
+export function downloadJson(json: string, filename: string): void {
+  const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  // Some browsers start reading the file only after the click has been handled
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+function signedInEmail(): string | null {
+  try {
+    const email: unknown = JSON.parse(localStorage.getItem('trackwise_auth_user') ?? 'null')?.email;
+    return typeof email === 'string' && email ? email : null;
+  } catch {
+    return null;
+  }
+}
+
+/** One backup per user with records on this device, read without loading the app. */
+export async function createEmergencyBackups(): Promise<{ owner: string; json: string; transactions: number }[]> {
+  const datasets = await loadRawDatasets(signedInEmail() ?? GUEST_NAMESPACE);
+  return [...datasets].map(([namespace, data]) => ({
+    owner: namespace === GUEST_NAMESPACE ? 'offline' : namespace,
+    json: createBackup(data, getStoredSettings()),
+    transactions: active(data.transactions).length,
+  }));
+}
+
+export async function downloadEmergencyBackup(): Promise<{ files: number; transactions: number }> {
+  const backups = await createEmergencyBackups();
+  const date = new Date().toISOString().slice(0, 10);
+  for (const { owner, json } of backups) {
+    downloadJson(json, `trackwise_backup_${date}_${owner.replace(/[^\w.@-]/g, '_')}.json`);
+  }
+  return { files: backups.length, transactions: backups.reduce((sum, b) => sum + b.transactions, 0) };
 }
 
 /**

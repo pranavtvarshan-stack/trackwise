@@ -5,7 +5,7 @@ import {
   SyncDataset,
   Transaction,
 } from '../types';
-import { roundMoney } from './formatters';
+import { normalizePaymentMethod, roundMoney } from './formatters';
 
 /**
  * Fixed IDs and timestamps, so every device that migrates the same legacy data
@@ -61,6 +61,35 @@ export function migrateToAccounts<T extends AccountData>(data: T): T {
     transactions: data.transactions.map(assign),
     recurring: data.recurring.map(assign),
   };
+}
+
+// ── Which payment methods go with which accounts ─────────────────────────────
+
+/** "Liquid Cash" is spent from a cash account; every other method from any other kind. */
+export const isCashMethod = (paymentMethod: string): boolean => normalizePaymentMethod(paymentMethod) === 'Cash';
+
+export const methodFitsAccount = (paymentMethod: string, type: AccountType): boolean =>
+  isCashMethod(paymentMethod) === (type === 'cash');
+
+/** The payment method that usually goes with an account. */
+export const defaultPaymentMethodFor = (type?: AccountType): string => (type === 'cash' ? 'Cash' : 'UPI');
+
+/** Keeps the payment method if it fits the account, otherwise picks the usual one. */
+export function alignPaymentMethod(paymentMethod: string, type?: AccountType): string {
+  return type === undefined || methodFitsAccount(paymentMethod, type) ? paymentMethod : defaultPaymentMethodFor(type);
+}
+
+/**
+ * The account to use after the payment method changes: the current one if it fits, then the
+ * default account, then the first bank account, then any that fits. '' if there is none.
+ */
+export function accountForMethod(accounts: Account[], paymentMethod: string, currentId: string): string {
+  const fits = (a: Account) => methodFitsAccount(paymentMethod, a.type);
+  if (accounts.some((a) => a.id === currentId && !a.isDeleted && fits(a))) return currentId;
+  const options = accounts.filter((a) => isUsableAccount(a) && fits(a));
+  const defaultId = getDefaultAccount(accounts)?.id;
+  const best = options.find((a) => a.isDefault && a.id === defaultId) ?? options.find((a) => a.type === 'bank') ?? options[0];
+  return best?.id ?? '';
 }
 
 export const isUsableAccount = (a: Account): boolean => !a.isDeleted && !a.isArchived;
@@ -198,6 +227,10 @@ export function deleteAccountAndReassign<T extends AccountData>(
   if (!source || !target || id === targetId) return data;
 
   const move = (accountId: string) => (accountId === id ? targetId : accountId);
+  const moved = (paymentMethod: string) => ({
+    accountId: targetId,
+    paymentMethod: alignPaymentMethod(paymentMethod, target.type),
+  });
   return {
     ...data,
     accounts: data.accounts.map((a) => {
@@ -216,7 +249,7 @@ export function deleteAccountAndReassign<T extends AccountData>(
     }),
     transactions: data.transactions.map((tx) => {
       if (tx.isDeleted || !touchesAccount(tx, id)) return tx;
-      if (tx.type !== 'transfer') return bump(tx, { accountId: targetId }, now);
+      if (tx.type !== 'transfer') return bump(tx, moved(tx.paymentMethod), now);
       const from = move(tx.accountId);
       const to = move(tx.transferToAccountId ?? targetId);
       return from === to
@@ -224,9 +257,27 @@ export function deleteAccountAndReassign<T extends AccountData>(
         : bump(tx, { accountId: from, transferToAccountId: to }, now);
     }),
     recurring: data.recurring.map((r) =>
-      r.isDeleted || r.accountId !== id ? r : bump(r, { accountId: targetId }, now)
+      r.isDeleted || r.accountId !== id ? r : bump(r, moved(r.paymentMethod), now)
     ),
   };
+}
+
+/**
+ * Moves the chosen income and expenses to another account. Transfers are left alone,
+ * because either of their two sides could be the one that is wrong.
+ */
+export function moveTransactions(
+  transactions: Transaction[],
+  ids: ReadonlySet<string>,
+  target: Account,
+  now: string
+): Transaction[] {
+  if (!isUsableAccount(target)) return transactions;
+  return transactions.map((tx) =>
+    !ids.has(tx.id) || tx.isDeleted || tx.type === 'transfer' || tx.accountId === target.id
+      ? tx
+      : bump(tx, { accountId: target.id, paymentMethod: alignPaymentMethod(tx.paymentMethod, target.type) }, now)
+  );
 }
 
 export interface AccountActivity {

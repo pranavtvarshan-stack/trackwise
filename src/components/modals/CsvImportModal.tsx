@@ -16,7 +16,8 @@ import {
 import { DateOrder, detectDateOrder } from '../../utils/dates';
 import { AccountSelect } from '../common/AccountSelect';
 import { FIELD_CLASS, LABEL_CLASS } from '../common/formStyles';
-import { defaultPaymentMethodFor, PaymentMethodSelect } from '../common/PaymentMethodSelect';
+import { PaymentMethodSelect } from '../common/PaymentMethodSelect';
+import { defaultPaymentMethodFor } from '../../utils/accounts';
 import { CsvPreviewTable } from './CsvPreviewTable';
 
 interface CsvImportModalProps {
@@ -313,7 +314,12 @@ const CsvImport: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                         </div>
                         <div>
                           <label htmlFor="csv-method" className={LABEL_CLASS}>Payment method</label>
-                          <PaymentMethodSelect id="csv-method" value={paymentMethod} onChange={setPaymentMethod} />
+                          <PaymentMethodSelect
+                            id="csv-method"
+                            value={paymentMethod}
+                            onChange={setPaymentMethod}
+                            accountType={account?.type}
+                          />
                         </div>
                       </div>
 

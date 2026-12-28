@@ -2,9 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { X } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
 import { EntryType, PaymentMethod, RecurringTransaction } from '../../types';
-import { AccountSelect } from '../common/AccountSelect';
-import { defaultPaymentMethodFor, PaymentMethodSelect } from '../common/PaymentMethodSelect';
-import { LABEL_CLASS } from '../common/formStyles';
+import { MethodAccountFields } from '../common/MethodAccountFields';
+import { alignPaymentMethod, defaultPaymentMethodFor, isCashMethod, methodFitsAccount } from '../../utils/accounts';
 import { format } from 'date-fns';
 import { normalizePaymentMethod } from '../../utils/formatters';
 
@@ -27,6 +26,7 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
   const [categoryId, setCategoryId] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('UPI');
   const [accountId, setAccountId] = useState('');
+  const [wasCorrected, setWasCorrected] = useState(false);
   const [frequency, setFrequency] = useState<'daily' | 'weekly' | 'monthly' | 'yearly'>('monthly');
   const [nextDueDate, setNextDueDate] = useState(format(new Date(), 'yyyy-MM-dd'));
   const [notes, setNotes] = useState('');
@@ -36,22 +36,29 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
     (c) => c.type === 'both' || c.type === type
   );
 
-  const chooseAccount = (id: string) => {
+  const choosePair = (method: string, id: string) => {
+    setPaymentMethod(method);
     setAccountId(id);
-    setPaymentMethod(defaultPaymentMethodFor(accounts.find((a) => a.id === id)?.type));
+    setWasCorrected(false);
+    setError('');
   };
 
   // Fill the form only when it opens. A background sync must not reset what is being typed.
   useEffect(() => {
     if (!isOpen) return;
     setError('');
+    setWasCorrected(false);
     if (recurringToEdit) {
       setAccountId(recurringToEdit.accountId);
       setTitle(recurringToEdit.title);
       setAmount(recurringToEdit.amount.toString());
       setType(recurringToEdit.type);
       setCategoryId(recurringToEdit.categoryId);
-      setPaymentMethod(normalizePaymentMethod(recurringToEdit.paymentMethod));
+      // The account decides the balances, so if the pair does not fit, correct the method instead
+      const savedMethod = normalizePaymentMethod(recurringToEdit.paymentMethod);
+      const method = alignPaymentMethod(savedMethod, accounts.find((a) => a.id === recurringToEdit.accountId)?.type);
+      setPaymentMethod(method);
+      setWasCorrected(method !== savedMethod);
       setFrequency(recurringToEdit.frequency);
       setNextDueDate(recurringToEdit.nextDueDate);
       setNotes(recurringToEdit.notes || '');
@@ -91,6 +98,15 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
     }
     if (!accountId) {
       setError('Please choose an account.');
+      return;
+    }
+    const account = accounts.find((a) => a.id === accountId);
+    if (!account || !methodFitsAccount(paymentMethod, account.type)) {
+      setError(
+        isCashMethod(paymentMethod)
+          ? 'Cash payments need a cash account. Choose one, or change the payment method.'
+          : 'Online payments cannot come from a cash account. Choose a bank, card or wallet account.'
+      );
       return;
     }
     if (!categoryId) {
@@ -261,16 +277,13 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="rec-account" className={LABEL_CLASS}>Account *</label>
-              <AccountSelect id="rec-account" value={accountId} onChange={chooseAccount} />
-            </div>
-            <div>
-              <label htmlFor="rec-method" className={LABEL_CLASS}>Payment method</label>
-              <PaymentMethodSelect id="rec-method" value={paymentMethod} onChange={setPaymentMethod} />
-            </div>
-          </div>
+          <MethodAccountFields
+            idPrefix="rec"
+            paymentMethod={paymentMethod}
+            accountId={accountId}
+            onChange={choosePair}
+            wasCorrected={wasCorrected}
+          />
 
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">

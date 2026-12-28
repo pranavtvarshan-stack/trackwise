@@ -27,19 +27,9 @@ import { useGoogleAuth } from '../../context/GoogleAuthContext';
 import { CURRENCIES } from '../../constants/defaults';
 import { Category, EntryType, PaymentMethodItem } from '../../types';
 import { CategoryIcon } from '../common/CategoryIcon';
+import { CATEGORY_ICON_NAMES, PAYMENT_METHOD_ICON_NAMES } from '../common/iconRegistry';
 import { LegalLinks } from '../legal/LegalLinks';
 import { DisconnectSection } from './DisconnectSection';
-
-const AVAILABLE_ICONS = [
-  'Utensils', 'ShoppingCart', 'Home', 'Car', 'Zap', 'Film', 'ShoppingBag',
-  'Activity', 'Plane', 'BookOpen', 'Smile', 'Briefcase', 'Laptop',
-  'TrendingUp', 'Gift', 'Coffee', 'Heart', 'Music', 'Camera', 'Wifi',
-  'Fuel', 'Shirt', 'Smartphone', 'Tool'
-];
-
-const PAYMENT_METHOD_ICONS = [
-  'Smartphone', 'CreditCard', 'Building2', 'Banknote', 'Wallet', 'Coins', 'Tag', 'HelpCircle'
-];
 
 const PRESET_COLORS = [
   '#f97316', '#10b981', '#6366f1', '#06b6d4', '#eab308', '#ec4899',
@@ -90,14 +80,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
   const [newCatName, setNewCatName] = useState('');
   const [newCatType, setNewCatType] = useState<EntryType>('expense');
   const [newCatColor, setNewCatColor] = useState(PRESET_COLORS[0]);
-  const [newCatIcon, setNewCatIcon] = useState(AVAILABLE_ICONS[0]);
+  const [newCatIcon, setNewCatIcon] = useState(CATEGORY_ICON_NAMES[0]);
 
   // Edit Category State
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
 
   // New Payment Method Form State
   const [newPmLabel, setNewPmLabel] = useState('');
-  const [newPmIcon, setNewPmIcon] = useState(PAYMENT_METHOD_ICONS[0]);
+  const [newPmIcon, setNewPmIcon] = useState(PAYMENT_METHOD_ICON_NAMES[0]);
 
   // Edit Payment Method State
   const [editingPm, setEditingPm] = useState<PaymentMethodItem | null>(null);
@@ -382,7 +372,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
                 onChange={(e) => setNewCatIcon(e.target.value)}
                 className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg text-xs font-medium outline-none"
               >
-                {AVAILABLE_ICONS.map((icon) => (
+                {CATEGORY_ICON_NAMES.map((icon) => (
                   <option key={icon} value={icon}>
                     {icon}
                   </option>
@@ -502,7 +492,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
                 onChange={(e) => setNewPmIcon(e.target.value)}
                 className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg text-xs font-medium outline-none"
               >
-                {PAYMENT_METHOD_ICONS.map((icon) => (
+                {PAYMENT_METHOD_ICON_NAMES.map((icon) => (
                   <option key={icon} value={icon}>
                     {icon}
                   </option>
@@ -602,7 +592,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
                   onChange={(e) => setEditingCategory({ ...editingCategory, icon: e.target.value })}
                   className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg text-xs outline-none"
                 >
-                  {AVAILABLE_ICONS.map((i) => (
+                  {CATEGORY_ICON_NAMES.map((i) => (
                     <option key={i} value={i}>{i}</option>
                   ))}
                 </select>
@@ -674,7 +664,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
                   onChange={(e) => setEditingPm({ ...editingPm, icon: e.target.value })}
                   className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg text-xs outline-none"
                 >
-                  {PAYMENT_METHOD_ICONS.map((i) => (
+                  {PAYMENT_METHOD_ICON_NAMES.map((i) => (
                     <option key={i} value={i}>{i}</option>
                   ))}
                 </select>

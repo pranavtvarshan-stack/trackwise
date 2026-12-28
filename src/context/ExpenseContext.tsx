@@ -13,7 +13,7 @@ import {
 } from '../types';
 import { getStoredSettings, saveSettings } from '../utils/storage';
 import { DB_BLOCKED_EVENT, GUEST_NAMESPACE, loadUserDataset, saveCollection } from '../utils/idbStorage';
-import { createBackup, restoreBackup } from '../utils/backup';
+import { createBackup, downloadJson, restoreBackup } from '../utils/backup';
 import {
   computeAccountBalances,
   computeTotals,
@@ -21,6 +21,7 @@ import {
   filterByAccount,
   getDefaultAccount,
   isUsableAccount,
+  moveTransactions,
   resolveOrphanAccounts,
   setDefaultAccount as withDefaultAccount,
   sortAccounts,
@@ -86,6 +87,8 @@ interface ExpenseContextType {
   addTransactions: (items: Omit<Transaction, 'id' | 'createdAt'>[]) => void;
   updateTransaction: (id: string, data: Partial<Transaction>) => void;
   deleteTransaction: (id: string) => void;
+  /** Moves income and expenses to another account. Transfers are skipped. */
+  moveToAccount: (ids: ReadonlySet<string>, accountId: string) => void;
 
   // Actions - Accounts
   addAccount: (data: Pick<Account, 'name' | 'type' | 'openingBalance' | 'isDefault'>) => void;
@@ -545,6 +548,11 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const deleteTransaction = (id: string) => setRawTransactions(prev => revise(prev, id, { isDeleted: true }));
 
+  const moveToAccount = (ids: ReadonlySet<string>, accountId: string) => {
+    const target = accounts.find(a => a.id === accountId);
+    if (target) setRawTransactions(prev => moveTransactions(prev, ids, target, new Date().toISOString()));
+  };
+
   // Account Actions
   const addAccount = (data: Pick<Account, 'name' | 'type' | 'openingBalance' | 'isDefault'>) => {
     const meta = newMeta();
@@ -725,13 +733,7 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const exportJSON = () => {
-    const blob = new Blob([createBackup(dataset, settings)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `trackwise_backup_${format(new Date(), 'yyyy-MM-dd')}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadJson(createBackup(dataset, settings), `trackwise_backup_${format(new Date(), 'yyyy-MM-dd')}.json`);
   };
 
   const exportCSV = () => {
@@ -775,6 +777,7 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
         addTransaction,
         updateTransaction,
         deleteTransaction,
+        moveToAccount,
         addTransactions,
         addAccount,
         updateAccount,

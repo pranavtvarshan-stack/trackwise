@@ -3,8 +3,14 @@ import { X, Upload, Trash2, Plus, Tag as TagIcon } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
 import { PaymentMethod, Transaction, TransactionType } from '../../types';
 import { AccountSelect } from '../common/AccountSelect';
-import { defaultPaymentMethodFor, PaymentMethodSelect } from '../common/PaymentMethodSelect';
-import { isUsableAccount } from '../../utils/accounts';
+import { MethodAccountFields } from '../common/MethodAccountFields';
+import {
+  alignPaymentMethod,
+  defaultPaymentMethodFor,
+  isCashMethod,
+  isUsableAccount,
+  methodFitsAccount,
+} from '../../utils/accounts';
 import { LABEL_CLASS } from '../common/formStyles';
 import { format } from 'date-fns';
 import { normalizePaymentMethod } from '../../utils/formatters';
@@ -29,6 +35,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const [date, setDate] = useState(format(new Date(), 'yyyy-MM-dd'));
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('UPI');
   const [accountId, setAccountId] = useState('');
+  const [wasCorrected, setWasCorrected] = useState(false);
   const [transferToAccountId, setTransferToAccountId] = useState('');
   const [notes, setNotes] = useState('');
   const [receiptUrl, setReceiptUrl] = useState<string | undefined>(undefined);
@@ -41,11 +48,20 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     (c) => c.type === 'both' || c.type === type
   );
 
-  // Changing the account suggests the payment method that usually goes with it
-  const chooseAccount = (id: string) => {
+  const accountType = (id: string) => accounts.find((a) => a.id === id)?.type;
+
+  const choosePair = (method: string, id: string) => {
+    setPaymentMethod(method);
     setAccountId(id);
+    setWasCorrected(false);
     setError('');
-    setPaymentMethod(defaultPaymentMethodFor(accounts.find((a) => a.id === id)?.type));
+  };
+
+  // A transfer can leave any account, so a pair that was fine there may not fit an expense
+  const chooseType = (next: TransactionType) => {
+    setType(next);
+    setError('');
+    if (next !== 'transfer') setPaymentMethod(alignPaymentMethod(paymentMethod, accountType(accountId)));
   };
 
   // Fill the form only when it opens. A background sync must not reset what is being typed.
@@ -53,13 +69,21 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     if (!isOpen) return;
     setError('');
     setTagInput('');
+    setWasCorrected(false);
     if (transactionToEdit) {
       setType(transactionToEdit.type);
       setTitle(transactionToEdit.title);
       setAmount(transactionToEdit.amount.toString());
       setCategoryId(transactionToEdit.categoryId);
       setDate(transactionToEdit.date);
-      setPaymentMethod(normalizePaymentMethod(transactionToEdit.paymentMethod));
+      // The account decides the balances, so if the pair does not fit, correct the method instead
+      const savedMethod = normalizePaymentMethod(transactionToEdit.paymentMethod);
+      const method =
+        transactionToEdit.type === 'transfer'
+          ? savedMethod
+          : alignPaymentMethod(savedMethod, accountType(transactionToEdit.accountId));
+      setPaymentMethod(method);
+      setWasCorrected(method !== savedMethod);
       setAccountId(transactionToEdit.accountId);
       setTransferToAccountId(transactionToEdit.transferToAccountId ?? '');
       setNotes(transactionToEdit.notes || '');
@@ -141,6 +165,15 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setError('Please choose a different account for the money to go to.');
       return;
     }
+    const account = accounts.find((a) => a.id === accountId);
+    if (!isTransfer && (!account || !methodFitsAccount(paymentMethod, account.type))) {
+      setError(
+        isCashMethod(paymentMethod)
+          ? 'Cash payments need a cash account. Choose one, or change the payment method.'
+          : 'Online payments cannot come from a cash account. Choose a bank, card or wallet account.'
+      );
+      return;
+    }
     if (!isTransfer && !categoryId) {
       setError('Please choose a category.');
       return;
@@ -197,7 +230,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             <div className="grid grid-cols-3 gap-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
               <button
                 type="button"
-                onClick={() => setType('expense')}
+                onClick={() => chooseType('expense')}
                 className={`py-2 text-sm font-semibold rounded-lg transition-all ${
                   type === 'expense'
                     ? 'bg-rose-500 text-white shadow-sm'
@@ -208,7 +241,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setType('income')}
+                onClick={() => chooseType('income')}
                 className={`py-2 text-sm font-semibold rounded-lg transition-all ${
                   type === 'income'
                     ? 'bg-emerald-500 text-white shadow-sm'
@@ -219,7 +252,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setType('transfer')}
+                onClick={() => chooseType('transfer')}
                 className={`py-2 text-sm font-semibold rounded-lg transition-all ${
                   type === 'transfer'
                     ? 'bg-indigo-500 text-white shadow-sm'
@@ -314,7 +347,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label htmlFor="tx-from" className={LABEL_CLASS}>From account *</label>
-                  <AccountSelect id="tx-from" value={accountId} onChange={chooseAccount} />
+                  <AccountSelect id="tx-from" value={accountId} onChange={(id) => choosePair(alignPaymentMethod(paymentMethod, accountType(id)), id)} />
                 </div>
                 <div>
                   <label htmlFor="tx-to" className={LABEL_CLASS}>To account *</label>
@@ -334,16 +367,13 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label htmlFor="tx-account" className={LABEL_CLASS}>Account *</label>
-                <AccountSelect id="tx-account" value={accountId} onChange={chooseAccount} />
-              </div>
-              <div>
-                <label htmlFor="tx-method" className={LABEL_CLASS}>Payment method</label>
-                <PaymentMethodSelect id="tx-method" value={paymentMethod} onChange={setPaymentMethod} />
-              </div>
-            </div>
+            <MethodAccountFields
+              idPrefix="tx"
+              paymentMethod={paymentMethod}
+              accountId={accountId}
+              onChange={choosePair}
+              wasCorrected={wasCorrected}
+            />
           )}
 
           {/* Tags */}

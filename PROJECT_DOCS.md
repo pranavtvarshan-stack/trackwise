@@ -1,9 +1,9 @@
 # Project Build & Architecture Document: TrackWise Pro
 
-**Version:** 1.1.0  
+**Version:** 1.2.0  
 **Last Updated:** December 28, 2026  
 **Author / Engineering Team:** TrackWise Pro Development Team  
-**Status:** v1.1.0 deployed for personal use. Stage 1 (multi-account upgrade) is built but not yet deployed; public launch planned (see Section 8 for open issues)  
+**Status:** v1.1.0 deployed for personal use. v1.2.0 (multi-account upgrade and hardening) is built on the `stage-1-hardening` branch but not yet deployed; public launch planned (see Section 8 for open issues)  
 
 ---
 
@@ -58,7 +58,6 @@ TrackWise Pro is constructed using a high-performance, strictly typed modern web
 | **Iconography** | [Lucide React](https://lucide.dev/) | `^0.468.0` | Comprehensive financial, navigation, and state SVG icons |
 | **Date Engine** | [date-fns](https://date-fns.org/) | `^4.1.0` | Lightweight, immutable date manipulation and formatting |
 | **IndexedDB Wrapper** | [idb](https://github.com/jakearchibald/idb) | `^8.0.4` | Promise-based IndexedDB access |
-| **Micro-Interactions** | [canvas-confetti](https://github.com/catdad/canvas-confetti) | `^1.9.4` | Installed but not currently used in `src/` |
 
 ### 2.4 Testing (development only)
 | Package | Version | Purpose |
@@ -74,7 +73,7 @@ TrackWise Pro is constructed using a high-performance, strictly typed modern web
 | **Google UserInfo API** | `https://www.googleapis.com/oauth2/v3/userinfo` | Authenticated Google user profile & avatar retrieval |
 | **Google Drive API** | `v3` | Finding the TrackWise spreadsheet; storing receipt photos too large for a cell |
 | **Google Sheets API** | `v4` | Workbook creation, `ensureSheetsExist`, `values:batchGet`, and atomic `values:batchUpdate` |
-| **Web Service Worker** | Cache API (`trackwise-v4`) | Static asset caching (stale-while-revalidate), network-first HTML navigation, and Google domain bypass |
+| **Web Service Worker** | Cache API (`trackwise-v5`) | Offline launch: network-first pages with a saved copy, cached build files, and no caching of `/api/*` or other sites |
 
 ---
 
@@ -85,6 +84,7 @@ The project follows a modular, feature-oriented structure separating state conte
 ```
 c:\Users\kitch\OneDrive\Documents\Expense Tracker\
 ├── .env                              # Local environment variables (client ID and secret; never commit)
+├── .github/workflows/ci.yml          # Build and unit tests on every push and pull request
 ├── .env.example                      # Documented template for environment setup
 ├── .gitignore                        # Git exclusion rules (node_modules, dist, .env)
 ├── index.html                        # HTML5 SPA entry point, zero-flash theme script, splash screen
@@ -109,7 +109,7 @@ c:\Users\kitch\OneDrive\Documents\Expense Tracker\
 │   ├── icon-192.png                  # Standard 192x192 PWA launcher icon
 │   ├── icon-512.png                  # High-density 512x512 PWA splash icon
 │   ├── manifest.json                 # Web App Manifest (PWA installation metadata)
-│   └── sw.js                         # Service Worker v4 (/api bypass, fresh HTML, asset cache)
+│   └── sw.js                         # Service Worker v5 (/api bypass, fresh HTML, offline copy of the app)
 │
 └── src/                              # Application source tree
     ├── App.tsx                       # Tab and legal-page routing, sync triggers, notices
@@ -125,14 +125,15 @@ c:\Users\kitch\OneDrive\Documents\Expense Tracker\
     │   ├── auth/LoginPortal.tsx      # Login gate, OAuth errors, offline mode, disconnect result
     │   ├── budgets/BudgetManager.tsx # Monthly limits and alerts
     │   ├── common/                   # AccountFilter, AccountSelect, PaymentMethodSelect, Dialog, Notice,
-    │   │                             #   useTransactionDisplay, CategoryIcon, ErrorBoundary, formStyles
+    │   │                             #   useTransactionDisplay, CategoryIcon, iconRegistry, ErrorBoundary,
+    │   │                             #   CrashRecovery, MethodAccountFields, formStyles
     │   ├── dashboard/                # OverviewDashboard, AccountStrip (balances and spending per account)
     │   ├── layout/                   # Header (sync status, menus), Navbar
     │   ├── legal/                    # LegalPage (/privacy and /terms), LegalLinks
     │   ├── modals/                   # Transaction, Recurring, Budget, Export, CsvImport, CsvPreviewTable
     │   ├── recurring/RecurringManager.tsx
     │   ├── settings/                 # SettingsView, DisconnectSection
-    │   └── transactions/TransactionList.tsx
+    │   └── transactions/             # TransactionList, MoveTransactionsDialog
     │
     ├── config/appConfig.ts           # App name, support email, legal date, Google permissions link
     ├── constants/defaults.ts         # Default categories, payment methods, sample data
@@ -179,7 +180,7 @@ flowchart TD
         StateEngine --> Calculation[Financial Engine: Exact Balances & Stats]
         StateEngine -->|Async Write with rev + Tombstones| LocalStore[(IndexedDB\ntrackwise_pro_db)]
         
-        SW[Service Worker sw.js v4] -.->|Caches Static Assets Only\nFresh HTML & API Bypass| ReactApp
+        SW[Service Worker sw.js v5] -.->|Offline Copy of the App\nFresh HTML & API Bypass| ReactApp
     end
 
     subgraph SyncEngine [Hardened Multi-Device Sync & Redirect Auth Engine]
@@ -265,6 +266,8 @@ Older `trackwise_*_v1` financial keys in `localStorage` are migrated into Indexe
 - **Transaction**: `type` is `expense`, `income` or `transfer`. `accountId` is required. A transfer also has `transferToAccountId`.
 - **Balance** = opening balance + income − expenses − transfers out + transfers in. The combined total includes archived accounts.
 - **Transfers** move money between the user's own accounts. They are never counted as income or expenses in the dashboard, budgets, reports or exports.
+- **Payment method and account pairs**: `Cash` goes only with `cash` accounts; every other method goes only with `bank`, `wallet` and `credit_card` accounts. Transfers can use any two accounts. The transaction and recurring forms choose the payment method first, offer only accounts that fit, and block saving a pair that does not. If a saved record has a pair that does not fit, the form keeps the account, corrects the method, and says so.
+- **Moving transactions** to another account changes the payment method only if it would not fit the new account.
 - **Deleting an account** moves its transactions, recurring items and opening balance to another account, so the total does not change. Transfers between the two accounts are removed.
 
 #### Migration from the two-wallet version
@@ -416,6 +419,7 @@ Expenses that use a custom payment method appear in neither view, but are always
 - **Advanced Filtering Engine**: Filter across search keywords, accounts, transaction types (`all`, `income`, `expense`, `transfer`), categories, payment methods, and date ranges.
 - **Multi-Field Sorting & Pagination**: Sort by date, amount, title, or category; paginate large ledgers smoothly.
 - **Decimal-Accurate Monetary Input**: Preserves exact paise/cents across input, storage, dashboard cards, and Google Sheets sync.
+- **Move to Another Account**: `Select` in the ledger picks income and expenses to move in one step, for example old credit card entries that migration placed in `UPI / Primary Bank`. Only entries shown by the current filters can be moved, and transfers are skipped. Payment methods no longer listed in Settings appear in the filter as "older entries".
 - **Tagging & Notes**: Structured metadata tags and notes per transaction.
 
 ### 6.3 Budgeting & Financial Guardrails (`src/components/budgets/BudgetManager.tsx` & `BudgetModal.tsx`)
@@ -452,7 +456,19 @@ Expenses that use a custom payment method appear in neither view, but are always
 5. **Duplicates**: rows are compared with the chosen account by date, amount, and normalised description or reference. Matches are skipped, so importing a file twice adds nothing. Two identical purchases on the same day are both kept.
 6. **Import** stays disabled until each problem row is fixed or skipped.
 
-### 6.9 Legal Pages (`src/components/legal/LegalPage.tsx`)
+### 6.9 Offline Launch (`public/sw.js`)
+- When the service worker installs, it saves the app page and every JS and CSS file that page needs, so the app opens offline after one online visit.
+- Pages always come from the network when it is available. A new release replaces the saved copy only after all its files have been saved.
+- The web font comes from Google and is not saved, so the app may use a system font offline.
+
+### 6.10 Crash Recovery (`src/components/common/CrashRecovery.tsx`)
+- The crash screen offers **Download JSON Backup** before anything can be erased. It reads IndexedDB directly and saves one file per user on the device.
+- **Erase data and reload** asks for confirmation, then clears IndexedDB, `localStorage`, and the saved copy of the app. The saved copy is kept if the server cannot be reached, because the app could not load without it.
+
+### 6.11 Icons (`src/components/common/iconRegistry.ts`)
+Categories, payment methods and accounts store an icon name. Every name that can be saved must be listed in this file; unknown names show a tag icon. Do not use `import * as` with `lucide-react`: it adds about 750 kB.
+
+### 6.12 Legal Pages (`src/components/legal/LegalPage.tsx`)
 `/privacy` and `/terms` open without signing in. They are linked from the footer, login screen and Settings.
 
 ---
@@ -551,11 +567,11 @@ npm run build
 ```
 Emitted `/dist` bundles:
 - `dist/index.html` (~9.9 kB)
-- `dist/assets/index-[hash].css` (~64.7 kB)
-- `dist/assets/index-[hash].js` (~289.1 kB)
-- `dist/assets/vendor-[hash].js` (~256.2 kB)
+- `dist/assets/index-[hash].css` (~64.9 kB)
+- `dist/assets/index-[hash].js` (~301.2 kB)
+- `dist/assets/vendor-[hash].js` (~256.3 kB)
 - `dist/assets/vendor-charts-[hash].js` (~332.3 kB)
-- `dist/assets/vendor-icons-[hash].js` (~780.1 kB)
+- `dist/assets/vendor-icons-[hash].js` (~34.2 kB)
 
 #### Unit Tests
 ```bash
@@ -595,8 +611,11 @@ Structured for zero-configuration continuous deployment on [Vercel](https://verc
   - Accounts, transfers, and automatic migration from the UPI/Cash version.
   - Full Sheets sync, including accounts, custom categories, payment methods and receipts, with protection against manual edits.
   - New CSV import pipeline, legal pages, one-step disconnect, and unit tests.
-- [x] **PWA Optimization & Service Worker v4**:
-  - `trackwise-v4` Service Worker with strict network-only bypass for all `/api/*` endpoints.
+- [x] **Stage 1 Hardening** (v1.2.0, not yet deployed):
+  - Payment method and account rules, bulk move, offline launch, and crash recovery with backup.
+  - Icon bundle reduced from 780 kB to 34 kB, and GitHub Actions checks.
+- [x] **PWA Optimization & Service Worker**:
+  - Service Worker with strict network-only bypass for all `/api/*` endpoints.
   - Clean PNG icons (`icon-192.png`, `icon-512.png`, `apple-touch-icon.png`) declared with separate `any` and `maskable` purposes, preventing launcher icon corruption on Android and iOS.
   - Removed static GIS script tag from `index.html`.
 
@@ -611,9 +630,9 @@ Structured for zero-configuration continuous deployment on [Vercel](https://verc
 
 ### 8.3 Status Check: December 28, 2026
 - `npm run build` (TypeScript check and Vite build) passes.
-- `npm test` passes: 90 tests covering balances, transfers, migration, CSV import, Sheet reading and writing, merging, and full sync cycles against a fake Google API.
+- `npm test` passes: 105 tests covering balances, transfers, migration, payment method rules, bulk moves, crash backups, CSV import, Sheet reading and writing, merging, and full sync cycles against a fake Google API.
 - The main flows were also checked in Microsoft Edge with a simulated Google backend. Sign-in, sync, Drive uploads and token revocation have **not** been tested against real Google services.
-- `package.json` still says version `1.0.0` and name `detailed-expense-tracker`; the release is documented as v1.1.0.
+- Offline launch, updating to a new release, bulk move and crash recovery were checked in Microsoft Edge on Windows, not on a phone.
 
 ### 8.4 Known Issues
 
@@ -621,12 +640,12 @@ Structured for zero-configuration continuous deployment on [Vercel](https://verc
 - [ ] **Mixed versions:** a device still running the two-wallet version does not understand accounts or transfers. Update every device before adding accounts.
 - [ ] **Sample data from earlier versions:** samples that an earlier version already merged into a user's Sheet are not removed automatically.
 
-**Offline use**
-- [ ] **Opening the app offline:** `sw.js` falls back to a cached `/index.html`, but nothing stores that page in the cache, so a fresh launch without internet is likely to fail. Needs a device test.
-
 **Launch requirements**
+- [ ] Export a JSON backup and copy the Google Sheet before deploying. Older versions cannot open the upgraded database.
 - [ ] Test sign-in, sync, receipt upload and disconnect with a real Google account.
 - [ ] Confirm the support email address works, and have the privacy policy and terms reviewed.
+- [ ] Check the OAuth consent screen's publishing status and branding.
+- [ ] Require the CI check before merging to `main` in GitHub. CI reports failures, but does not stop Vercel from deploying by itself.
 
 ### 8.5 Roadmap
 1. **Foundation:** built (Stage 1). The open items above remain.

@@ -9,7 +9,8 @@ import {
   Tag as TagIcon,
   X,
   FileSpreadsheet,
-  RotateCcw
+  RotateCcw,
+  ListChecks
 } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
 import { FilterState, Transaction } from '../../types';
@@ -18,6 +19,7 @@ import { formatCurrency, formatDateDisplay, paymentMethodLabel, roundMoney } fro
 import { AccountFilter } from '../common/AccountFilter';
 import { CategoryIcon } from '../common/CategoryIcon';
 import { useTransactionDisplay } from '../common/useTransactionDisplay';
+import { MoveTransactionsDialog } from './MoveTransactionsDialog';
 
 interface TransactionListProps {
   onOpenAddModal: () => void;
@@ -31,6 +33,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
   onOpenCsvModal,
 }) => {
   const { 
+    transactions,
     filteredTransactions, 
     categories, 
     paymentMethods,
@@ -45,6 +48,35 @@ export const TransactionList: React.FC<TransactionListProps> = ({
   const [previewReceiptUrl, setPreviewReceiptUrl] = useState<string | null>(null);
 
   const display = useTransactionDisplay();
+
+  // Selecting entries to move to another account
+  const [isSelecting, setIsSelecting] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
+  const [isMoveOpen, setIsMoveOpen] = useState(false);
+  const [moveMessage, setMoveMessage] = useState('');
+  const selectable = useMemo(() => filteredTransactions.filter((tx) => tx.type !== 'transfer'), [filteredTransactions]);
+  // Only what is on screen can be moved, even if the filters change after selecting
+  const selected = selectable.filter((tx) => selectedIds.has(tx.id));
+  const allSelected = selectable.length > 0 && selected.length === selectable.length;
+
+  const stopSelecting = () => {
+    setIsSelecting(false);
+    setSelectedIds(new Set());
+    setIsMoveOpen(false);
+  };
+  const toggleSelected = (id: string) =>
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+
+  // Older entries can use methods that are no longer listed, such as "credit card"
+  const unlistedMethods = useMemo(() => {
+    const listed = new Set(paymentMethods.map((p) => p.id));
+    const used = transactions.filter((tx) => tx.type !== 'transfer').map((tx) => tx.paymentMethod);
+    return [...new Set(used)].filter((id) => !listed.has(id)).sort();
+  }, [transactions, paymentMethods]);
 
   // Group filtered transactions by date
   const groupedTransactions = useMemo(() => {
@@ -125,6 +157,20 @@ export const TransactionList: React.FC<TransactionListProps> = ({
             </button>
 
             <button
+              onClick={() => {
+                setMoveMessage('');
+                if (isSelecting) stopSelecting();
+                else setIsSelecting(true);
+              }}
+              aria-pressed={isSelecting}
+              className="px-3.5 py-2 bg-slate-100/80 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-700/70 text-slate-700 dark:text-slate-300 border border-slate-200/60 dark:border-slate-700/60 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-2xs transition active:scale-95"
+              title="Select transactions to move to another account"
+            >
+              <ListChecks size={14} />
+              <span className="hidden sm:inline">{isSelecting ? 'Cancel' : 'Select'}</span>
+            </button>
+
+            <button
               onClick={onOpenAddModal}
               className="px-4 py-2 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm shadow-indigo-500/25 transition-all active:scale-95"
             >
@@ -197,6 +243,11 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                   {p.label}
                 </option>
               ))}
+              {unlistedMethods.map((id) => (
+                <option key={id} value={id}>
+                  {paymentMethodLabel(id, paymentMethods)} (older entries)
+                </option>
+              ))}
             </select>
           </div>
 
@@ -252,6 +303,60 @@ export const TransactionList: React.FC<TransactionListProps> = ({
         )}
       </div>
 
+      {moveMessage && (
+        <p role="status" className="px-4 py-2.5 rounded-xl text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200">
+          {moveMessage}
+        </p>
+      )}
+
+      {/* Selection bar */}
+      {isSelecting && (
+        <div className="sticky top-2 z-20 bg-white dark:bg-slate-900 px-4 py-3 rounded-2xl border border-indigo-200 dark:border-indigo-800 shadow-md space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={allSelected}
+                disabled={selectable.length === 0}
+                onChange={() => setSelectedIds(allSelected ? new Set() : new Set(selectable.map((tx) => tx.id)))}
+                className="w-4 h-4 accent-indigo-600"
+              />
+              Select all {selectable.length} shown
+            </label>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={stopSelecting}
+                className="px-3 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => setIsMoveOpen(true)}
+                disabled={selected.length === 0}
+                className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white rounded-xl text-xs font-bold transition"
+              >
+                Move {selected.length} to another account
+              </button>
+            </div>
+          </div>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            Use the filters above to find entries. Set the period to All Time to include older ones. Transfers cannot be
+            moved here; edit them one at a time.
+          </p>
+        </div>
+      )}
+
+      {isMoveOpen && selected.length > 0 && (
+        <MoveTransactionsDialog
+          transactions={selected}
+          onClose={() => setIsMoveOpen(false)}
+          onMoved={(message) => {
+            stopSelecting();
+            setMoveMessage(message);
+          }}
+        />
+      )}
+
       {/* Transaction Records List */}
       {groupedTransactions.length === 0 ? (
         <div className="bg-white dark:bg-slate-900/80 p-12 text-center rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm space-y-3">
@@ -294,6 +399,16 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                     >
                       {/* Left: Icon & Info */}
                       <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
+                        {isSelecting && (
+                          <input
+                            type="checkbox"
+                            checked={tx.type !== 'transfer' && selectedIds.has(tx.id)}
+                            disabled={tx.type === 'transfer'}
+                            onChange={() => toggleSelected(tx.id)}
+                            aria-label={`Select ${tx.title}`}
+                            className="w-4 h-4 flex-shrink-0 accent-indigo-600 disabled:opacity-30"
+                          />
+                        )}
                         <div
                           className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center flex-shrink-0"
                           style={{ backgroundColor: `${view.color}20`, color: view.color }}

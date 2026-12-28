@@ -1,4 +1,4 @@
-import { openDB, DBSchema, IDBPDatabase } from 'idb';
+import { deleteDB, openDB, DBSchema, IDBPDatabase } from 'idb';
 import {
   Account,
   Budget,
@@ -151,6 +151,25 @@ export async function wipeDatabase(): Promise<void> {
   }
 }
 
+/** Rejects instead of waiting forever, for example while another tab blocks the database. */
+function withTimeout<T>(work: Promise<T>, ms = 8000): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('The database did not respond')), ms);
+    work.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
+}
+
+/** Like wipeDatabase, but falls back to deleting the whole database if it cannot be opened or cleared. */
+export async function eraseDatabase(): Promise<void> {
+  try {
+    await withTimeout(wipeDatabase());
+  } catch (err) {
+    console.warn('[TrackWise IDB] Clearing failed; deleting the database instead:', err);
+    await withTimeout(deleteDB(DB_NAME));
+    writesDisabled = true;
+  }
+}
+
 /** Stops this tab from saving, for use when another tab has wiped the data. */
 export function disableWrites(): void {
   writesDisabled = true;
@@ -245,6 +264,38 @@ async function migrateFromLocalStorage(namespace: string): Promise<void> {
       console.error(`[TrackWise IDB] Could not migrate ${key}; leaving it in place:`, err);
     }
   }
+}
+
+/**
+ * Everything stored in this browser, by user, exactly as saved. For the crash screen, where
+ * normalising the data could fail on the same record that crashed the app.
+ */
+export async function loadRawDatasets(currentNamespace: string): Promise<Map<string, SyncDataset>> {
+  const result = new Map<string, SyncDataset>();
+  const add = (namespace: string, name: CollectionName, item: unknown) => {
+    if (!item || typeof item !== 'object') return;
+    if (!result.has(namespace)) {
+      result.set(namespace, { transactions: [], budgets: [], recurring: [], accounts: [], categories: [], paymentMethods: [] });
+    }
+    const items = result.get(namespace)![name] as unknown as { id?: string }[];
+    const { id } = item as { id?: string };
+    if (!items.some((existing) => id !== undefined && existing.id === id)) items.push(item);
+  };
+
+  const db = await withTimeout(getDatabase());
+  for (const name of COLLECTIONS) {
+    for (const record of await withTimeout(db.getAll(name))) add(record.namespace, name, record.data);
+  }
+  // Data from the localStorage version that has not been moved yet
+  for (const [name, key] of Object.entries(LEGACY_KEYS) as [CollectionName, string][]) {
+    try {
+      const legacy: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
+      if (Array.isArray(legacy)) legacy.forEach((item) => add(currentNamespace, name, item));
+    } catch {
+      console.warn(`[TrackWise IDB] ${key} is damaged and was left out of the backup`);
+    }
+  }
+  return result;
 }
 
 // ── Sample data and moving offline data into an account ──────────────────────
