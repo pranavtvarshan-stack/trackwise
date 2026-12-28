@@ -444,7 +444,7 @@ Expenses that use a custom payment method appear in neither view, but are always
 ### 6.7 Data Portability & Settings (`src/components/settings/SettingsView.tsx`, `CsvImportModal.tsx`, `ExportModal.tsx`)
 - **Export**: `.csv` by period, account and type, and a full `.json` backup.
 - **Locked Production OAuth Config**: The custom Client ID input is intentionally omitted from Settings UI so users cannot break cloud sync by misconfiguring credentials.
-- **Wipe Data**: Deletes all transactions, budgets and recurring items, on this device and in the Sheet. Accounts and categories are kept.
+- **Wipe Data**: Deletes all transactions, budgets and recurring items, on this device and in the Sheet. Accounts and categories are kept, and every opening balance is reset to 0.
 - **Disconnect Google & Clear Local Data**: After confirmation, revokes Google access, erases every user's TrackWise data in the browser, and reloads all open tabs. The Sheet and receipt files stay in the user's Drive. If Google does not confirm the revocation, the login screen links to the Google permissions page.
 - **Sample Data**: Added only in offline mode, never for a signed-in user.
 
@@ -630,7 +630,7 @@ Structured for zero-configuration continuous deployment on [Vercel](https://verc
 
 ### 8.3 Status Check: December 28, 2026
 - `npm run build` (TypeScript check and Vite build) passes.
-- `npm test` passes: 105 tests covering balances, transfers, migration, payment method rules, bulk moves, crash backups, CSV import, Sheet reading and writing, merging, and full sync cycles against a fake Google API.
+- `npm test` passes: 106 tests covering balances, transfers, migration, payment method rules, bulk moves, crash backups, CSV import, Sheet reading and writing, merging, and full sync cycles against a fake Google API.
 - The main flows were also checked in Microsoft Edge with a simulated Google backend. Sign-in, sync, Drive uploads and token revocation have **not** been tested against real Google services.
 - Offline launch, updating to a new release, bulk move and crash recovery were checked in Microsoft Edge on Windows, not on a phone.
 

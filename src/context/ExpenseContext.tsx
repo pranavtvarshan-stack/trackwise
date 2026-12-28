@@ -22,6 +22,7 @@ import {
   getDefaultAccount,
   isUsableAccount,
   moveTransactions,
+  resetOpeningBalances,
   resolveOrphanAccounts,
   setDefaultAccount as withDefaultAccount,
   sortAccounts,
@@ -719,7 +720,7 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const clearData = () => {
     // Soft-delete all active records so multi-device Google Sheets sync propagates the wipe
-    // cleanly without resurrecting rows on the next pull. Accounts and categories are kept.
+    // cleanly without resurrecting rows on the next pull. Accounts are kept with a balance of 0.
     const now = new Date().toISOString();
     const deleteAll = <T extends SyncMeta>(items: T[]): T[] =>
       items.map(item =>
@@ -730,6 +731,7 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setRawTransactions(deleteAll);
     setRawBudgets(deleteAll);
     setRawRecurring(deleteAll);
+    setRawAccounts(prev => resetOpeningBalances(prev, now));
   };
 
   const exportJSON = () => {

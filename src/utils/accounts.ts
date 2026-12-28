@@ -280,6 +280,11 @@ export function moveTransactions(
   );
 }
 
+/** Sets every opening balance to 0. With the transactions gone too, every account then shows 0. */
+export function resetOpeningBalances(accounts: Account[], now: string): Account[] {
+  return accounts.map((a) => (a.isDeleted || a.openingBalance === 0 ? a : bump(a, { openingBalance: 0 }, now)));
+}
+
 export interface AccountActivity {
   income: number;
   expense: number;

@@ -831,14 +831,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateToTab }) =
           <div>
             <h4 className="text-xs font-bold text-rose-700 dark:text-rose-400">Clear All Transactions</h4>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Delete all transactions, budgets and recurring items, here and in your Google Sheet. Accounts and categories are kept.
+              Delete all transactions, budgets and recurring items, here and in your Google Sheet. Accounts and categories are kept, and every account balance is reset to 0.
             </p>
           </div>
           <button
             onClick={() => {
-              if (confirm('Are you sure you want to delete ALL transactions, budgets and recurring items? This cannot be undone.')) {
+              if (confirm('Are you sure you want to delete ALL transactions, budgets and recurring items, and reset every account balance to 0? This cannot be undone.')) {
                 clearData();
-                showNotification('All transactions cleared.');
+                showNotification('All transactions cleared and account balances reset.');
               }
             }}
             className="px-4 py-2 bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-300 text-xs font-semibold rounded-xl flex items-center gap-1.5 transition border border-rose-200/60 dark:border-rose-900/60"

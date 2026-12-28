@@ -10,6 +10,7 @@ import {
   deleteAccountAndReassign,
   methodFitsAccount,
   moveTransactions,
+  resetOpeningBalances,
   sumBalances,
 } from '../utils/accounts';
 import { makeAccount, makeDataset, makeTx, NOW } from './helpers';
@@ -96,6 +97,20 @@ describe('moving transactions', () => {
 
   it('refuses an archived target', () => {
     expect(moveTransactions(transactions, all, { ...accounts[1], isArchived: true }, NOW)).toBe(transactions);
+  });
+});
+
+describe('wiping data', () => {
+  it('leaves every account at 0, including archived ones and cards with money owed', () => {
+    const accounts = [
+      makeAccount('bank', { openingBalance: 5000 }),
+      makeAccount('card', { type: 'credit_card', openingBalance: -300, isArchived: true }),
+      makeAccount('empty'),
+    ];
+    const next = resetOpeningBalances(accounts, NOW);
+    expect([...computeAccountBalances(next, []).values()]).toEqual([0, 0, 0]);
+    expect(next[0]).toMatchObject({ rev: 2, syncStatus: 'pending' }); // so the reset wins in Google Sheets
+    expect(next[2]).toBe(accounts[2]);
   });
 });
 
