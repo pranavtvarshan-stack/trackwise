@@ -8,4 +8,7 @@ export const SUPPORT_EMAIL = env.VITE_SUPPORT_EMAIL?.trim() || 'support@trackwis
 
 export const LEGAL_EFFECTIVE_DATE = 'December 29, 2026';
 
+/** Google asks apps that use its data to say that they follow this policy. */
+export const GOOGLE_DATA_POLICY_URL = 'https://developers.google.com/terms/api-services-user-data-policy';
+
 export const GOOGLE_PERMISSIONS_URL = 'https://myaccount.google.com/permissions';
