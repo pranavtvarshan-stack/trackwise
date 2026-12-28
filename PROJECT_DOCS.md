@@ -127,9 +127,10 @@ c:\Users\kitch\OneDrive\Documents\Expense Tracker\
     │   ├── budgets/BudgetManager.tsx # Monthly limits and alerts
     │   ├── common/                   # AccountFilter, AccountSelect, PaymentMethodSelect, Dialog, Notice,
     │   │                             #   useTransactionDisplay, CategoryIcon, iconRegistry, ErrorBoundary,
-    │   │                             #   CrashRecovery, MethodAccountFields, formStyles
-    │   ├── dashboard/                # OverviewDashboard, AccountStrip (balances and spending per account)
-    │   ├── layout/                   # Header (sync status, menus), Navbar
+    │   │                             #   CrashRecovery, MethodAccountFields, formStyles, EmptyState,
+    │   │                             #   PageSkeleton, ProgressBar, chartTheme, accountTiles
+    │   ├── dashboard/                # OverviewDashboard, SpendHero, StatCard, AccountStrip (balances and spending per account)
+    │   ├── layout/                   # Header (sync status, menus), Navbar (icon rail and bottom bar), Brand
     │   ├── legal/                    # LegalPage (/privacy and /terms), LegalLinks
     │   ├── modals/                   # Transaction, Recurring, Budget, Export, CsvImport, CsvPreviewTable
     │   ├── recurring/RecurringManager.tsx
@@ -410,7 +411,7 @@ Expenses that use a custom payment method appear in neither view, but are always
 - **Expandable Metrics Cards (Mobile & Desktop)**:
   - *Net Savings Card*: Shows net savings, savings rate, and the total or selected account balance; expands to the period's activity.
   - *Total Income Card*: Displays aggregated period income; expands on click in both mobile and desktop views to show an itemized breakdown of every income source.
-  - *Total Expenses Card*: Displays aggregated period expenses; expands on click to list every expense item.
+  - *You Spent Block (`SpendHero`)*: Comes first. Shows the period's expenses and how much is left of this month's budgets across all accounts; expands on click to list every expense item.
   - *Top Category Card*: Highlights the highest spending category; expands on click to show all expenses in that category.
 - **Cash Flow Chart**: Recharts `BarChart` comparing income and expenses across periods.
 - **Category Spend Distribution**: Recharts `PieChart` / `DonutChart` displaying proportional spend breakdown.
@@ -422,6 +423,8 @@ Expenses that use a custom payment method appear in neither view, but are always
 - **Decimal-Accurate Monetary Input**: Preserves exact paise/cents across input, storage, dashboard cards, and Google Sheets sync.
 - **Move to Another Account**: `Select` in the ledger picks income and expenses to move in one step, for example old credit card entries that migration placed in `UPI / Primary Bank`. Only entries shown by the current filters can be moved, and transfers are skipped. Payment methods no longer listed in Settings appear in the filter as "older entries".
 - **Tagging & Notes**: Structured metadata tags and notes per transaction.
+- **Ledger Rows**: A row shows the title, category, account and amount. Opening it shows the payment method, notes, tags and receipt, and on phones also Edit and Delete.
+- **Filters on Phones**: Search and period stay visible. The other filters and the sort order open with **Filters**, which shows how many are set.
 
 ### 6.3 Budgeting & Financial Guardrails (`src/components/budgets/BudgetManager.tsx` & `BudgetModal.tsx`)
 - **Dynamic Progress Meters**: Color-coded utilization bars (`< 70%` Emerald, `70%–90%` Amber, `> 90%` Rose).
@@ -440,6 +443,7 @@ Expenses that use a custom payment method appear in neither view, but are always
 ### 6.6 Header, Navigation & Resilient Avatars (`src/components/layout/Header.tsx` & `Navbar.tsx`)
 - **Cloud Sync Status Pill**: Displays live states (`Synced`, `Syncing...`, `Not synced` with a retry, `Reconnect` on token expiry, or `Sign in to Backup` in offline mode).
 - **Resilient Google Profile Avatars**: Renders user photos with `referrerPolicy="no-referrer"` (preventing Google CDN `403` blocks) and automatic `onError` fallback to an initial badge in both `Header.tsx` and `SettingsView.tsx`.
+- **Navigation**: From 1024 px wide, a floating icon rail lists every page. Below that, a bottom bar holds Home, Ledger, the add button, Budgets and More. **More** opens Accounts, Subscriptions & Bills, Analytics & Insights, and Settings.
 - **Global Shortcuts**: Keyboard shortcuts (`N` or `Ctrl/Cmd+K`) open the Add Transaction modal from anywhere.
 
 ### 6.7 Data Portability & Settings (`src/components/settings/SettingsView.tsx`, `CsvImportModal.tsx`, `ExportModal.tsx`)
@@ -471,6 +475,16 @@ Categories, payment methods and accounts store an icon name. Every name that can
 
 ### 6.12 Legal Pages (`src/components/legal/LegalPage.tsx`)
 `/privacy` and `/terms` open without signing in. They are linked from the footer, login screen and Settings.
+
+### 6.13 Design Tokens (`src/index.css`, `tailwind.config.js`)
+- Colors are CSS variables with a light and a dark value, so one class (for example `bg-surface` or `text-fg-muted`) works in both themes. Do not add raw Tailwind palette colors or `dark:` color variants.
+- `accent`, `income`, `expense` and `warn` each have a solid for white text (`bg-income`), `-text`, `-soft`, `-line` and `-vivid` (bars and charts only; it is too light for white text). Transfers use `transfer-text` and `transfer-soft`.
+- `hero-*` is the deep emerald of the menu and the main dashboard block, with gold highlights. `tile-*` (mint, peach, butter, sky, lilac) are block colors that carry normal text. `accountTiles.ts` gives each account type its color.
+- Shared classes: `card`, `btn`, `btn-primary`, `btn-secondary`, `icon-btn`, `pill-select`. Form fields use `FIELD_CLASS` in `formStyles.ts`.
+- Use a normal `<select>`: `index.css` styles the open list in browsers that support `appearance: base-select`. Others show their own picker. `optionDot` adds a category color.
+- `glass` (emerald tint, blur, light edge) is for the menu only: a floating bar on phones, a rail (`glass-rail`) on computers. It turns solid without blur support or when the device asks for reduced transparency.
+- The font is Figtree. All digits have equal width (`tabular-nums` on `body`).
+- Animations stop when the device asks for reduced motion.
 
 ---
 

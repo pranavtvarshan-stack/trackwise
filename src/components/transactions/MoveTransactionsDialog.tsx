@@ -40,12 +40,12 @@ export const MoveTransactionsDialog: React.FC<MoveTransactionsDialogProps> = ({ 
           <AccountSelect id="move-target" value={targetId} onChange={setTargetId} excludeId={excludeId} />
         </div>
       ) : (
-        <p className="text-sm text-slate-600 dark:text-slate-300">
+        <p className="text-sm text-fg-muted">
           You have no other account to move these to. Add one on the Accounts page first.
         </p>
       )}
       {target && (
-        <div className="text-xs text-slate-600 dark:text-slate-300 space-y-1">
+        <div className="text-xs text-fg-muted space-y-1">
           <p>Account balances will change to match. Your combined total stays the same.</p>
           {toMove.length < transactions.length && (
             <p>{count(transactions.length - toMove.length)} already in {target.name} will not change.</p>
@@ -62,7 +62,7 @@ export const MoveTransactionsDialog: React.FC<MoveTransactionsDialogProps> = ({ 
         <button
           type="button"
           onClick={onClose}
-          className="px-4 py-2 text-sm font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition"
+          className="btn text-fg-muted hover:text-fg hover:bg-muted"
         >
           Cancel
         </button>
@@ -70,7 +70,7 @@ export const MoveTransactionsDialog: React.FC<MoveTransactionsDialogProps> = ({ 
           type="button"
           onClick={move}
           disabled={toMove.length === 0}
-          className="px-4 py-2 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 rounded-xl transition"
+          className="btn btn-primary"
         >
           Move
         </button>

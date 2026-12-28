@@ -8,7 +8,7 @@ import {
   Calendar,
   AlertTriangle,
   ChevronRight,
-  ChevronDown,
+  ReceiptText,
   X,
   Plus
 } from 'lucide-react';
@@ -20,6 +20,11 @@ import { CategoryIcon } from '../common/CategoryIcon';
 import { useTransactionDisplay } from '../common/useTransactionDisplay';
 import { computeAccountActivity } from '../../utils/accounts';
 import { AccountStrip } from './AccountStrip';
+import { SpendHero } from './SpendHero';
+import { StatCard } from './StatCard';
+import { EmptyState } from '../common/EmptyState';
+import { ProgressBar } from '../common/ProgressBar';
+import { animateCharts, AXIS_PROPS, CHART_COLORS, formatAxisAmount, GRID_PROPS, TOOLTIP_PROPS } from '../common/chartTheme';
 import { 
   ResponsiveContainer, 
   BarChart, 
@@ -30,7 +35,7 @@ import {
   PieChart, 
   Pie, 
   Cell,
-  Legend
+  CartesianGrid
 } from 'recharts';
 import { format, parseISO } from 'date-fns';
 
@@ -69,8 +74,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
     accounts,
     accountBalances,
     totalBalance,
-    accountTransactions,
-    isDark
+    accountTransactions
   } = useExpense();
   const display = useTransactionDisplay();
   const balance = filters.accountId === 'all' ? totalBalance : accountBalances.get(filters.accountId) ?? 0;
@@ -165,6 +169,13 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
     });
   }, [budgets, transactions, categoryMap]);
 
+  const budgetTotals = budgetStatusList.length > 0
+    ? {
+        limit: budgetStatusList.reduce((sum, b) => sum + b.monthlyLimit, 0),
+        spent: budgetStatusList.reduce((sum, b) => sum + b.spent, 0),
+      }
+    : null;
+
   // Over-budget alerts
   const overBudgets = budgetStatusList.filter((b) => b.isOver);
   const warningBudgets = budgetStatusList.filter((b) => b.isWarning && !b.isOver);
@@ -234,55 +245,49 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
   const renderTransactionRow = (tx: Transaction) => {
     const view = display(tx);
     return (
-      <div
+      <button
+        type="button"
         key={tx.id}
         onClick={() => onEditTransaction(tx)}
-        className="py-2.5 px-3 flex items-center justify-between gap-3 hover:bg-slate-100/80 dark:hover:bg-slate-800/60 rounded-xl cursor-pointer transition-colors duration-150 group border border-transparent hover:border-slate-200/80 dark:hover:border-slate-700/60"
+        className="w-full py-3 px-2 flex items-center justify-between gap-3 text-left hover:bg-muted transition-colors"
         title="Click to view/edit details"
       >
-        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-          <div
-            className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 shadow-2xs"
+        <span className="flex items-center gap-3 min-w-0">
+          <span
+            className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0"
             style={{ backgroundColor: `${view.color}20`, color: view.color }}
           >
-            <CategoryIcon name={view.icon} size={17} />
-          </div>
-          <div className="min-w-0">
-            <p className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 truncate group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
-              {tx.title}
-            </p>
-            <p className="text-[10px] sm:text-[11px] text-slate-400 dark:text-slate-500 truncate">
-              <span className="font-medium text-slate-600 dark:text-slate-400">{view.categoryName}</span>
+            <CategoryIcon name={view.icon} size={18} />
+          </span>
+          <span className="min-w-0">
+            <span className="block text-sm font-medium text-fg truncate">{tx.title}</span>
+            <span className="block text-xs text-fg-subtle truncate">
+              {view.categoryName}
               {' • '}
               {formatDateDisplay(tx.date)}
               {' • '}
               {view.accountLabel}
-            </p>
-          </div>
-        </div>
-        <p className={`flex-shrink-0 text-xs sm:text-sm font-black tracking-tight ${view.amountClass}`}>{view.amountText}</p>
-      </div>
+            </span>
+          </span>
+        </span>
+        <span className={`flex-shrink-0 text-sm font-semibold ${view.amountClass}`}>{view.amountText}</span>
+      </button>
     );
   };
 
   return (
     <div className="space-y-6">
-      {/* Date Range Selector Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl p-2.5 sm:p-3 rounded-2xl border border-slate-200/70 dark:border-slate-800/80 shadow-[0_2px_12px_rgba(0,0,0,0.03)]">
-        <div className="flex items-center gap-2 text-xs font-bold text-slate-500 dark:text-slate-400 px-2">
-          <AccountFilter className="max-w-[60vw] sm:max-w-[220px]" />
-          <Calendar size={15} className="text-indigo-600 dark:text-indigo-400 ml-1" />
-          <span>Period:</span>
-        </div>
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+      {/* Account and period */}
+      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+        <AccountFilter className="sm:max-w-[220px]" />
+        <div role="group" aria-label="Period" className="flex items-center gap-1 p-1 rounded-full bg-strong/60 overflow-x-auto no-scrollbar">
           {DATE_RANGE_OPTIONS.map((opt) => (
             <button
               key={opt.id}
               onClick={() => setFilters((prev) => ({ ...prev, dateRange: opt.id }))}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all duration-200 active:scale-95 ${
-                filters.dateRange === opt.id
-                  ? 'bg-slate-900 dark:bg-indigo-600 text-white shadow-xs'
-                  : 'bg-slate-100/80 dark:bg-slate-800/80 hover:bg-slate-200/70 dark:hover:bg-slate-700/70 text-slate-600 dark:text-slate-300'
+              aria-pressed={filters.dateRange === opt.id}
+              className={`flex-1 min-h-[36px] px-4 rounded-full text-sm font-medium whitespace-nowrap transition-colors ${
+                filters.dateRange === opt.id ? 'bg-hero text-hero-fg' : 'text-fg-muted hover:text-fg'
               }`}
             >
               {opt.label}
@@ -291,247 +296,94 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
         </div>
       </div>
 
-      {/* Over-budget Banner Alert if any */}
-      {overBudgets.length > 0 && (
-        <div className="p-4 bg-gradient-to-r from-rose-50 to-orange-50/80 dark:from-rose-950/40 dark:to-orange-950/30 border border-rose-200/80 dark:border-rose-900/60 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs animate-fade-in">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-rose-500 text-white rounded-xl shadow-xs shadow-rose-500/20 flex-shrink-0">
-              <AlertTriangle size={18} />
-            </div>
-            <div>
-              <h4 className="text-sm font-bold text-rose-950 dark:text-rose-200">
-                Budget Exceeded in {overBudgets.length} Categor{overBudgets.length > 1 ? 'ies' : 'y'}!
-              </h4>
-              <p className="text-xs text-rose-700 dark:text-rose-300">
-                {overBudgets.map((b) => b.category?.name).join(', ')} exceeded monthly spending limits.
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={() => onNavigateToTab('budgets')}
-            className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl shadow-sm transition active:scale-95 whitespace-nowrap self-start sm:self-auto"
-          >
-            Manage Budgets
-          </button>
-        </div>
-      )}
-
-      <AccountStrip onManageAccounts={() => onNavigateToTab('accounts')} />
-
-      {/* Top Stat Cards - Expandable in both Mobile and Desktop */}
+      {/* Spending first, then the other figures. Each block opens its details. */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        {/* Net Savings / Balance */}
-        <div
-          onClick={() => setExpandedCard((prev) => (prev === 'savings' ? null : 'savings'))}
-          className={`bg-white/90 dark:bg-slate-900/80 backdrop-blur-md p-4 sm:p-5 rounded-2xl border transition-all duration-200 hover:-translate-y-0.5 cursor-pointer group ${
-            expandedCard === 'savings'
-              ? 'border-indigo-500 dark:border-indigo-500 ring-2 ring-indigo-500/30 shadow-md'
-              : 'border-slate-200/70 dark:border-slate-800/80 shadow-[0_2px_16px_rgba(0,0,0,0.03)] hover:border-slate-300 dark:hover:border-slate-700 hover:shadow-md'
-          }`}
-        >
-          <div className="flex items-center justify-between text-slate-500 mb-2">
-            <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 truncate">
-              Net Savings
-            </span>
-            <div className="flex items-center gap-1.5">
-              <div
-                className={`p-2 rounded-xl flex-shrink-0 shadow-2xs ${
-                  netSavings >= 0
-                    ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-100 dark:border-emerald-800/60'
-                    : 'bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 border border-rose-100 dark:border-rose-800/60'
-                }`}
-              >
-                <Wallet size={16} className="sm:w-[17px] sm:h-[17px]" />
-              </div>
-              <ChevronDown
-                size={14}
-                className={`transition-transform duration-200 ${
-                  expandedCard === 'savings'
-                    ? 'rotate-180 text-indigo-600 dark:text-indigo-400'
-                    : 'text-slate-400 group-hover:text-slate-600 dark:group-hover:text-slate-300'
-                }`}
-              />
-            </div>
-          </div>
-          <div
-            className={`text-lg sm:text-2xl font-black tracking-tight truncate ${
-              netSavings >= 0 ? 'text-slate-900 dark:text-white' : 'text-rose-600 dark:text-rose-400'
-            }`}
-          >
-            {formatCurrency(netSavings, settings.currency, settings.showDecimals)}
-          </div>
-          <div className="mt-2 text-[11px] sm:text-xs flex items-center justify-between font-medium text-slate-500 dark:text-slate-400">
-            <div className="flex items-center gap-1 truncate">
-              <span>Savings Rate:</span>
-              <span
-                className={`font-bold px-1.5 py-0.5 rounded-md ${
-                  savingsRate >= 20
-                    ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                    : 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
-                }`}
-              >
-                {formatPercentage(savingsRate)}
-              </span>
-            </div>
-          </div>
+        <SpendHero
+          periodLabel={DATE_RANGE_OPTIONS.find((o) => o.id === filters.dateRange)?.label ?? 'Custom Range'}
+          spent={totalExpenses}
+          count={expenseTransactions.length}
+          budget={budgetTotals}
+          isExpanded={expandedCard === 'expense'}
+          onToggle={() => setExpandedCard((prev) => (prev === 'expense' ? null : 'expense'))}
+        />
 
-          <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2 text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400">
-            <span>{filters.accountId === 'all' ? 'Total Balance' : 'Account Balance'}</span>
-            <span className={`font-black tabular-nums truncate ${balance < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'}`}>
+
+        <StatCard
+          label="Total Income"
+          value={formatCurrency(totalIncome, settings.currency, settings.showDecimals)}
+          valueClass="text-income-text"
+          icon={ArrowUpRight}
+          tile="bg-tile-mint"
+          isExpanded={expandedCard === 'income'}
+          onToggle={() => setExpandedCard((prev) => (prev === 'income' ? null : 'income'))}
+        >
+          {incomeTransactions.length} source(s)
+        </StatCard>
+
+        <StatCard
+          label="Net Savings"
+          value={formatCurrency(netSavings, settings.currency, settings.showDecimals)}
+          valueClass={netSavings >= 0 ? 'text-fg' : 'text-expense-text'}
+          icon={Wallet}
+          tile="bg-tile-sky"
+          isExpanded={expandedCard === 'savings'}
+          onToggle={() => setExpandedCard((prev) => (prev === 'savings' ? null : 'savings'))}
+        >
+          <span className="block truncate">
+            Savings Rate:{' '}
+            <span className={`font-semibold ${savingsRate >= 20 ? 'text-income-text' : 'text-warn-text'}`}>
+              {formatPercentage(savingsRate)}
+            </span>
+          </span>
+          <span className="block truncate">
+            {filters.accountId === 'all' ? 'Total Balance' : 'Account Balance'}{' '}
+            <span className={`font-semibold ${balance < 0 ? 'text-expense-text' : 'text-fg'}`}>
               {formatCurrency(balance, settings.currency, settings.showDecimals)}
             </span>
-          </div>
-        </div>
+          </span>
+        </StatCard>
 
-        {/* Total Income */}
-        <div
-          onClick={() => setExpandedCard((prev) => (prev === 'income' ? null : 'income'))}
-          className={`bg-white/90 dark:bg-slate-900/80 backdrop-blur-md p-4 sm:p-5 rounded-2xl border transition-all duration-200 hover:-translate-y-0.5 cursor-pointer group ${
-            expandedCard === 'income'
-              ? 'border-emerald-500 dark:border-emerald-500 ring-2 ring-emerald-500/30 shadow-md'
-              : 'border-slate-200/70 dark:border-slate-800/80 shadow-[0_2px_16px_rgba(0,0,0,0.03)] hover:border-slate-300 dark:hover:border-slate-700 hover:shadow-md'
-          }`}
+        <StatCard
+          label="Top Category"
+          value={topSpendingCategory.category ? topSpendingCategory.category.name : 'None'}
+          icon={TrendingUp}
+          tile="bg-tile-butter"
+          className="col-span-2"
+          isExpanded={expandedCard === 'category'}
+          onToggle={() => setExpandedCard((prev) => (prev === 'category' ? null : 'category'))}
         >
-          <div className="flex items-center justify-between text-slate-500 mb-2">
-            <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 truncate">
-              Total Income
-            </span>
-            <div className="flex items-center gap-1.5">
-              <div className="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-100 dark:border-emerald-800/60 flex-shrink-0 shadow-2xs">
-                <ArrowUpRight size={16} className="sm:w-[17px] sm:h-[17px]" />
-              </div>
-              <ChevronDown
-                size={14}
-                className={`transition-transform duration-200 ${
-                  expandedCard === 'income'
-                    ? 'rotate-180 text-emerald-600 dark:text-emerald-400'
-                    : 'text-slate-400 group-hover:text-slate-600 dark:group-hover:text-slate-300'
-                }`}
-              />
-            </div>
-          </div>
-          <div className="text-lg sm:text-2xl font-black tracking-tight text-emerald-600 dark:text-emerald-400 truncate">
-            {formatCurrency(totalIncome, settings.currency, settings.showDecimals)}
-          </div>
-          <div className="mt-2 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 font-medium flex items-center justify-between">
-            <span>{incomeTransactions.length} source(s)</span>
-            <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 group-hover:underline">
-              {expandedCard === 'income' ? 'Hide' : 'View all'}
-            </span>
-          </div>
-        </div>
-
-        {/* Total Expenses */}
-        <div
-          onClick={() => setExpandedCard((prev) => (prev === 'expense' ? null : 'expense'))}
-          className={`bg-white/90 dark:bg-slate-900/80 backdrop-blur-md p-4 sm:p-5 rounded-2xl border transition-all duration-200 hover:-translate-y-0.5 cursor-pointer group ${
-            expandedCard === 'expense'
-              ? 'border-rose-500 dark:border-rose-500 ring-2 ring-rose-500/30 shadow-md'
-              : 'border-slate-200/70 dark:border-slate-800/80 shadow-[0_2px_16px_rgba(0,0,0,0.03)] hover:border-slate-300 dark:hover:border-slate-700 hover:shadow-md'
-          }`}
-        >
-          <div className="flex items-center justify-between text-slate-500 mb-2">
-            <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 truncate">
-              Total Expenses
-            </span>
-            <div className="flex items-center gap-1.5">
-              <div className="p-2 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 border border-rose-100 dark:border-rose-800/60 flex-shrink-0 shadow-2xs">
-                <ArrowDownRight size={16} className="sm:w-[17px] sm:h-[17px]" />
-              </div>
-              <ChevronDown
-                size={14}
-                className={`transition-transform duration-200 ${
-                  expandedCard === 'expense'
-                    ? 'rotate-180 text-rose-600 dark:text-rose-400'
-                    : 'text-slate-400 group-hover:text-slate-600 dark:group-hover:text-slate-300'
-                }`}
-              />
-            </div>
-          </div>
-          <div className="text-lg sm:text-2xl font-black tracking-tight text-rose-600 dark:text-rose-400 truncate">
-            {formatCurrency(totalExpenses, settings.currency, settings.showDecimals)}
-          </div>
-          <div className="mt-2 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 font-medium flex items-center justify-between">
-            <span>{expenseTransactions.length} expense(s)</span>
-            <span className="text-[10px] font-bold text-rose-600 dark:text-rose-400 group-hover:underline">
-              {expandedCard === 'expense' ? 'Hide' : 'View all'}
-            </span>
-          </div>
-        </div>
-
-        {/* Top Spending Category */}
-        <div
-          onClick={() => setExpandedCard((prev) => (prev === 'category' ? null : 'category'))}
-          className={`bg-white/90 dark:bg-slate-900/80 backdrop-blur-md p-4 sm:p-5 rounded-2xl border transition-all duration-200 hover:-translate-y-0.5 cursor-pointer group ${
-            expandedCard === 'category'
-              ? 'border-indigo-500 dark:border-indigo-500 ring-2 ring-indigo-500/30 shadow-md'
-              : 'border-slate-200/70 dark:border-slate-800/80 shadow-[0_2px_16px_rgba(0,0,0,0.03)] hover:border-slate-300 dark:hover:border-slate-700 hover:shadow-md'
-          }`}
-        >
-          <div className="flex items-center justify-between text-slate-500 mb-2">
-            <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 truncate">
-              Top Category
-            </span>
-            <div className="flex items-center gap-1.5">
-              <div className="p-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-100 dark:border-indigo-800/60 flex-shrink-0 shadow-2xs">
-                <TrendingUp size={16} className="sm:w-[17px] sm:h-[17px]" />
-              </div>
-              <ChevronDown
-                size={14}
-                className={`transition-transform duration-200 ${
-                  expandedCard === 'category'
-                    ? 'rotate-180 text-indigo-600 dark:text-indigo-400'
-                    : 'text-slate-400 group-hover:text-slate-600 dark:group-hover:text-slate-300'
-                }`}
-              />
-            </div>
-          </div>
-          <div className="text-base sm:text-lg font-black tracking-tight text-slate-900 dark:text-white truncate">
-            {topSpendingCategory.category ? topSpendingCategory.category.name : 'None'}
-          </div>
-          <div className="mt-2 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 font-medium flex items-center justify-between truncate">
-            {topSpendingCategory.amount > 0 ? (
-              <>
-                <span className="text-slate-700 dark:text-slate-300 font-bold truncate">
-                  {formatCurrency(topSpendingCategory.amount, settings.currency, settings.showDecimals)}
-                </span>
-                <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 group-hover:underline">
-                  {expandedCard === 'category' ? 'Hide' : 'View all'}
-                </span>
-              </>
-            ) : (
-              'No expense data'
-            )}
-          </div>
-        </div>
+          {topSpendingCategory.amount > 0
+            ? formatCurrency(topSpendingCategory.amount, settings.currency, settings.showDecimals)
+            : 'No expense data'}
+        </StatCard>
       </div>
 
       {/* Expandable Details Drawer */}
       {expandedCard && (
         <div
           ref={expandedPanelRef}
-          className="w-full bg-white/95 dark:bg-slate-900/90 backdrop-blur-xl p-4 sm:p-6 rounded-2xl border-2 border-indigo-500/30 dark:border-indigo-500/40 shadow-xl animate-fade-in transition-all"
+          className="card w-full p-4 sm:p-6 animate-fade-in"
         >
           {/* Card 1: Net Savings */}
           {expandedCard === 'savings' && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+              <div className="flex items-center justify-between pb-3 border-b border-line">
                 <div className="flex items-center gap-2.5">
-                  <div className="p-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-100 dark:border-indigo-800/60 shadow-2xs">
+                  <div className="p-2 rounded-xl bg-accent-soft text-accent-text border border-accent-line">
                     <Wallet size={18} />
                   </div>
                   <div>
-                    <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                    <h3 className="text-sm sm:text-base font-semibold text-fg">
                       Period Activity ({filteredTransactions.length})
                     </h3>
-                    <p className="text-[11px] sm:text-xs text-slate-400 dark:text-slate-500">
+                    <p className="text-xs text-fg-subtle">
                       Everything that makes up your net savings. Transfers are shown but not counted.
                     </p>
                   </div>
                 </div>
                 <button
                   onClick={() => setExpandedCard(null)}
-                  className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                  className="icon-btn"
                   title="Close breakdown"
                 >
                   <X size={18} />
@@ -539,9 +391,9 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
               </div>
 
               {/* Transactions List */}
-              <div className="max-h-72 overflow-y-auto space-y-1 divide-y divide-slate-100 dark:divide-slate-800/80 pr-1">
+              <div className="max-h-72 overflow-y-auto space-y-1 divide-y divide-line pr-1">
                 {filteredTransactions.length === 0 ? (
-                  <div className="py-8 text-center text-slate-400 dark:text-slate-500 text-xs">
+                  <div className="py-8 text-center text-fg-subtle text-xs">
                     No transactions found for this period.
                   </div>
                 ) : (
@@ -554,18 +406,18 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
           {/* Card 2: Total Income */}
           {expandedCard === 'income' && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+              <div className="flex items-center justify-between pb-3 border-b border-line">
                 <div className="flex items-center gap-2.5">
-                  <div className="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-100 dark:border-emerald-800/60 shadow-2xs">
+                  <div className="p-2 rounded-xl bg-income-soft text-income-text border border-income-line">
                     <ArrowUpRight size={18} />
                   </div>
                   <div>
-                    <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                    <h3 className="text-sm sm:text-base font-semibold text-fg">
                       All Income Sources ({incomeTransactions.length})
                     </h3>
-                    <p className="text-[11px] sm:text-xs text-slate-400 dark:text-slate-500">
+                    <p className="text-xs text-fg-subtle">
                       Total:{' '}
-                      <span className="font-extrabold text-emerald-600 dark:text-emerald-400">
+                      <span className="font-semibold text-income-text">
                         {formatCurrency(totalIncome, settings.currency, settings.showDecimals)}
                       </span>{' '}
                       credited in this period
@@ -574,7 +426,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                 </div>
                 <button
                   onClick={() => setExpandedCard(null)}
-                  className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                  className="icon-btn"
                   title="Close breakdown"
                 >
                   <X size={18} />
@@ -587,11 +439,11 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                   {incomeByCategory.map((cat, idx) => (
                     <div
                       key={idx}
-                      className="px-2.5 py-1 rounded-xl bg-slate-100/80 dark:bg-slate-800/80 text-[11px] font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5 whitespace-nowrap border border-slate-200/50 dark:border-slate-700/50"
+                      className="px-2.5 py-1 rounded-xl bg-muted text-xs font-semibold text-fg flex items-center gap-1.5 whitespace-nowrap border border-line"
                     >
                       <span className="w-2 h-2 rounded-full" style={{ backgroundColor: cat.color }} />
                       <span>{cat.categoryName}:</span>
-                      <span className="text-emerald-600 dark:text-emerald-400 font-extrabold">
+                      <span className="text-income-text font-semibold">
                         {formatCurrency(cat.amount, settings.currency, false)}
                       </span>
                     </div>
@@ -600,13 +452,13 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
               )}
 
               {/* Transactions List */}
-              <div className="max-h-72 overflow-y-auto space-y-1 divide-y divide-slate-100 dark:divide-slate-800/80 pr-1">
+              <div className="max-h-72 overflow-y-auto space-y-1 divide-y divide-line pr-1">
                 {incomeTransactions.length === 0 ? (
-                  <div className="py-8 text-center text-slate-400 dark:text-slate-500 text-xs">
+                  <div className="py-8 text-center text-fg-subtle text-xs">
                     <p>No income transactions recorded for this period.</p>
                     <button
                       onClick={onOpenAddModal}
-                      className="mt-2.5 px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition inline-flex items-center gap-1"
+                      className="mt-2.5 px-3.5 py-1.5 bg-income hover:bg-income-hover text-white rounded-xl text-xs font-semibold transition-colors inline-flex items-center gap-1"
                     >
                       <Plus size={14} />
                       <span>Add Income</span>
@@ -622,18 +474,18 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
           {/* Card 3: Total Expenses */}
           {expandedCard === 'expense' && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+              <div className="flex items-center justify-between pb-3 border-b border-line">
                 <div className="flex items-center gap-2.5">
-                  <div className="p-2 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 border border-rose-100 dark:border-rose-800/60 shadow-2xs">
+                  <div className="p-2 rounded-xl bg-expense-soft text-expense-text border border-expense-line">
                     <ArrowDownRight size={18} />
                   </div>
                   <div>
-                    <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                    <h3 className="text-sm sm:text-base font-semibold text-fg">
                       All Expense Transactions ({expenseTransactions.length})
                     </h3>
-                    <p className="text-[11px] sm:text-xs text-slate-400 dark:text-slate-500">
+                    <p className="text-xs text-fg-subtle">
                       Total:{' '}
-                      <span className="font-extrabold text-rose-600 dark:text-rose-400">
+                      <span className="font-semibold text-expense-text">
                         {formatCurrency(totalExpenses, settings.currency, settings.showDecimals)}
                       </span>{' '}
                       spent in this period
@@ -642,7 +494,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                 </div>
                 <button
                   onClick={() => setExpandedCard(null)}
-                  className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                  className="icon-btn"
                   title="Close breakdown"
                 >
                   <X size={18} />
@@ -655,10 +507,10 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                   {expensesByAccount.map((a) => (
                     <div
                       key={a.id}
-                      className="px-2.5 py-1 rounded-xl bg-slate-100/80 dark:bg-slate-800/80 text-[11px] font-bold text-slate-700 dark:text-slate-300 border border-slate-200/50 dark:border-slate-700/50 whitespace-nowrap"
+                      className="px-2.5 py-1 rounded-xl bg-muted text-xs font-semibold text-fg border border-line whitespace-nowrap"
                     >
                       {a.name}:{' '}
-                      <span className="font-extrabold text-rose-600 dark:text-rose-400">
+                      <span className="font-semibold text-expense-text">
                         {formatCurrency(a.spent, settings.currency, settings.showDecimals)}
                       </span>
                     </div>
@@ -667,13 +519,13 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
               )}
 
               {/* Transactions List */}
-              <div className="max-h-72 overflow-y-auto space-y-1 divide-y divide-slate-100 dark:divide-slate-800/80 pr-1">
+              <div className="max-h-72 overflow-y-auto space-y-1 divide-y divide-line pr-1">
                 {expenseTransactions.length === 0 ? (
-                  <div className="py-8 text-center text-slate-400 dark:text-slate-500 text-xs">
+                  <div className="py-8 text-center text-fg-subtle text-xs">
                     <p>No expense transactions recorded for this period.</p>
                     <button
                       onClick={onOpenAddModal}
-                      className="mt-2.5 px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition inline-flex items-center gap-1"
+                      className="btn bg-expense hover:bg-expense-hover text-white mt-2.5"
                     >
                       <Plus size={14} />
                       <span>Add Expense</span>
@@ -689,21 +541,21 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
           {/* Card 4: Top Category */}
           {expandedCard === 'category' && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+              <div className="flex items-center justify-between pb-3 border-b border-line">
                 <div className="flex items-center gap-2.5">
-                  <div className="p-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-100 dark:border-indigo-800/60 shadow-2xs">
+                  <div className="p-2 rounded-xl bg-accent-soft text-accent-text border border-accent-line">
                     <TrendingUp size={18} />
                   </div>
                   <div>
-                    <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                    <h3 className="text-sm sm:text-base font-semibold text-fg">
                       {topSpendingCategory.category
                         ? `${topSpendingCategory.category.name} Expenses`
                         : 'Top Category Expenses'}{' '}
                       ({topCategoryTransactions.length})
                     </h3>
-                    <p className="text-[11px] sm:text-xs text-slate-400 dark:text-slate-500">
+                    <p className="text-xs text-fg-subtle">
                       Total:{' '}
-                      <span className="font-extrabold text-indigo-600 dark:text-indigo-400">
+                      <span className="font-semibold text-accent-text">
                         {formatCurrency(topSpendingCategory.amount, settings.currency, settings.showDecimals)}
                       </span>{' '}
                       • {topCategoryPercentage}% of total period spending
@@ -712,7 +564,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                 </div>
                 <button
                   onClick={() => setExpandedCard(null)}
-                  className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                  className="icon-btn"
                   title="Close breakdown"
                 >
                   <X size={18} />
@@ -721,36 +573,29 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
 
               {/* Budget Progress if exists */}
               {topCategoryBudget && (
-                <div className="p-3 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-200/60 dark:border-slate-700/60">
+                <div className="p-3 bg-muted rounded-xl border border-line">
                   <div className="flex justify-between items-center text-xs mb-1.5">
-                    <span className="font-bold text-slate-700 dark:text-slate-300">
+                    <span className="font-semibold text-fg">
                       Monthly Budget Utilization
                     </span>
-                    <span className="text-slate-500 dark:text-slate-400 font-semibold">
+                    <span className="text-fg-muted font-semibold">
                       {formatCurrency(topCategoryBudget.spent, settings.currency, false)} /{' '}
                       {formatCurrency(topCategoryBudget.monthlyLimit, settings.currency, false)} (
                       {topCategoryBudget.percentage}%)
                     </span>
                   </div>
-                  <div className="w-full h-2 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all duration-500 ${
-                        topCategoryBudget.isOver
-                          ? 'bg-rose-500'
-                          : topCategoryBudget.isWarning
-                          ? 'bg-amber-500'
-                          : 'bg-emerald-500'
-                      }`}
-                      style={{ width: `${Math.min(topCategoryBudget.percentage, 100)}%` }}
-                    />
-                  </div>
+                  <ProgressBar
+                    percentage={topCategoryBudget.percentage}
+                    label="Monthly budget used"
+                    tone={topCategoryBudget.isOver ? 'expense' : topCategoryBudget.isWarning ? 'warn' : 'income'}
+                  />
                 </div>
               )}
 
               {/* Transactions List */}
-              <div className="max-h-72 overflow-y-auto space-y-1 divide-y divide-slate-100 dark:divide-slate-800/80 pr-1">
+              <div className="max-h-72 overflow-y-auto space-y-1 divide-y divide-line pr-1">
                 {topCategoryTransactions.length === 0 ? (
-                  <div className="py-8 text-center text-slate-400 dark:text-slate-500 text-xs">
+                  <div className="py-8 text-center text-fg-subtle text-xs">
                     No transactions found for this category in this period.
                   </div>
                 ) : (
@@ -762,85 +607,76 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
         </div>
       )}
 
+      {/* Over-budget Banner Alert if any */}
+      {overBudgets.length > 0 && (
+        <div role="status"
+          className="p-4 bg-expense-soft border border-expense-line rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-fade-in">
+          <div className="flex items-center gap-3">
+            <div className="text-expense-text flex-shrink-0">
+              <AlertTriangle size={18} />
+            </div>
+            <div>
+              <h4 className="text-sm font-semibold text-expense-text">
+                Budget Exceeded in {overBudgets.length} Categor{overBudgets.length > 1 ? 'ies' : 'y'}!
+              </h4>
+              <p className="text-xs text-expense-text">
+                {overBudgets.map((b) => b.category?.name).join(', ')} exceeded monthly spending limits.
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={() => onNavigateToTab('budgets')}
+            className="btn bg-expense hover:bg-expense-hover text-white self-start sm:self-auto"
+          >
+            Manage Budgets
+          </button>
+        </div>
+      )}
+
+      <AccountStrip onManageAccounts={() => onNavigateToTab('accounts')} />
+
       {/* Charts Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Monthly Cashflow Trend (Income vs Expense) */}
-        <div className="lg:col-span-2 bg-white/90 dark:bg-slate-900/80 backdrop-blur-md p-5 sm:p-6 rounded-2xl border border-slate-200/70 dark:border-slate-800/80 shadow-[0_2px_16px_rgba(0,0,0,0.03)]">
+        <div className="card lg:col-span-2 p-5 sm:p-6">
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h3 className="text-base font-extrabold text-slate-900 dark:text-white tracking-tight">Cash Flow History</h3>
-              <p className="text-xs text-slate-400 dark:text-slate-500 font-medium">Monthly Income vs. Spending balance</p>
+              <h3 className="text-base font-semibold text-fg tracking-tight">Cash Flow History</h3>
+              <p className="text-xs text-fg-subtle font-medium">Monthly Income vs. Spending balance</p>
             </div>
-            <div className="flex items-center gap-3 sm:gap-4 text-xs font-bold">
-              <div className="flex items-center gap-1.5 px-2.5 py-1 bg-emerald-50 dark:bg-emerald-950/60 rounded-lg text-emerald-800 dark:text-emerald-300 border border-emerald-100 dark:border-emerald-800/60">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block shadow-2xs"></span>
+            <div className="flex items-center gap-3 sm:gap-4 text-xs font-semibold">
+              <div className="flex items-center gap-1.5 text-fg-muted font-medium">
+                <span className="w-2.5 h-2.5 rounded-full bg-income-vivid inline-block"></span>
                 <span>Income</span>
               </div>
-              <div className="flex items-center gap-1.5 px-2.5 py-1 bg-rose-50 dark:bg-rose-950/60 rounded-lg text-rose-800 dark:text-rose-300 border border-rose-100 dark:border-rose-800/60">
-                <span className="w-2.5 h-2.5 rounded-full bg-rose-500 inline-block shadow-2xs"></span>
+              <div className="flex items-center gap-1.5 text-fg-muted font-medium">
+                <span className="w-2.5 h-2.5 rounded-full bg-expense-vivid inline-block"></span>
                 <span>Expense</span>
               </div>
             </div>
           </div>
-          <div className="h-56 sm:h-64 w-full">
+          <div className="h-56 sm:h-64 lg:h-80 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={cashflowTrendData} margin={{ top: 10, right: 10, left: -22, bottom: 0 }}>
-                <XAxis dataKey="month" stroke={isDark ? '#64748b' : '#94a3b8'} fontSize={11} tickLine={false} />
-                <YAxis stroke={isDark ? '#64748b' : '#94a3b8'} fontSize={11} tickLine={false} />
-                <Tooltip
-                  formatter={(val: number) => formatCurrency(val, settings.currency, settings.showDecimals)}
-                  itemStyle={{
-                    color: isDark ? '#ffffff' : '#0f172a',
-                    fontWeight: 700,
-                    fontSize: '12px',
-                  }}
-                  labelStyle={{
-                    color: isDark ? '#ffffff' : '#0f172a',
-                    fontWeight: 700,
-                    fontSize: '12px',
-                  }}
-                  contentStyle={
-                    isDark
-                      ? {
-                          borderRadius: '16px',
-                          background: 'rgba(15, 23, 42, 0.96)',
-                          backdropFilter: 'blur(16px)',
-                          border: '1px solid rgba(51, 65, 85, 0.8)',
-                          boxShadow: '0 12px 30px -4px rgba(0, 0, 0, 0.5)',
-                          color: '#ffffff',
-                          fontWeight: 600,
-                          fontSize: '12px',
-                        }
-                      : {
-                          borderRadius: '16px',
-                          background: 'rgba(255, 255, 255, 0.96)',
-                          backdropFilter: 'blur(16px)',
-                          border: '1px solid rgba(226, 232, 240, 0.8)',
-                          boxShadow: '0 12px 30px -4px rgba(0, 0, 0, 0.08)',
-                          color: '#0f172a',
-                          fontWeight: 600,
-                          fontSize: '12px',
-                        }
-                  }
-                />
-                <Bar dataKey="income" name="Income" fill="#10b981" radius={[6, 6, 0, 0]} maxBarSize={36} />
-                <Bar dataKey="expense" name="Expense" fill="#f43f5e" radius={[6, 6, 0, 0]} maxBarSize={36} />
+              <BarChart data={cashflowTrendData} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
+                <CartesianGrid {...GRID_PROPS} />
+                <XAxis dataKey="month" {...AXIS_PROPS} />
+                <YAxis {...AXIS_PROPS} width={48} tickFormatter={formatAxisAmount} />
+                <Tooltip {...TOOLTIP_PROPS} formatter={(val: number) => formatCurrency(val, settings.currency, settings.showDecimals)} />
+                <Bar dataKey="income" name="Income" fill={CHART_COLORS.income} isAnimationActive={animateCharts()} radius={[4, 4, 0, 0]} maxBarSize={36} />
+                <Bar dataKey="expense" name="Expense" fill={CHART_COLORS.expense} isAnimationActive={animateCharts()} radius={[4, 4, 0, 0]} maxBarSize={36} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         </div>
 
         {/* Expense Category Breakdown Donut */}
-        <div className="bg-white/90 dark:bg-slate-900/80 backdrop-blur-md p-5 sm:p-6 rounded-2xl border border-slate-200/70 dark:border-slate-800/80 shadow-[0_2px_16px_rgba(0,0,0,0.03)] flex flex-col">
+        <div className="card p-5 sm:p-6 flex flex-col">
           <div className="flex items-center justify-between mb-2">
-            <h3 className="text-base font-extrabold text-slate-900 dark:text-white tracking-tight">Category Share</h3>
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-full">Expenses</span>
+            <h3 className="text-base font-semibold text-fg tracking-tight">Category Share</h3>
+            <span className="text-xs font-semibold uppercase tracking-wider text-fg-subtle bg-muted px-2 py-0.5 rounded-full">Expenses</span>
           </div>
           {categoryChartData.length === 0 ? (
-            <div className="flex-1 flex flex-col items-center justify-center p-6 text-center text-slate-400 dark:text-slate-500">
-              <PiggyBank size={36} className="mb-2 stroke-1 text-slate-300 dark:text-slate-600" />
-              <p className="text-xs">No expense data found for this period</p>
-            </div>
+            <EmptyState icon={PiggyBank} title="No expenses yet" description="No expense data found for this period" />
           ) : (
             <>
               <div className="h-48 w-full relative">
@@ -854,59 +690,26 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                       cy="50%"
                       innerRadius={50}
                       outerRadius={75}
-                      paddingAngle={3}
+                      paddingAngle={2}
+                      stroke={CHART_COLORS.surface}
+                      isAnimationActive={animateCharts()}
                     >
                       {categoryChartData.map((entry, index) => (
                         <Cell key={`cell-${index}`} fill={entry.color} />
                       ))}
                     </Pie>
-                    <Tooltip
-                      formatter={(val: number) => formatCurrency(val, settings.currency, settings.showDecimals)}
-                      itemStyle={{
-                        color: isDark ? '#ffffff' : '#0f172a',
-                        fontWeight: 700,
-                        fontSize: '12px',
-                      }}
-                      labelStyle={{
-                        color: isDark ? '#ffffff' : '#0f172a',
-                        fontWeight: 700,
-                        fontSize: '12px',
-                      }}
-                      contentStyle={
-                        isDark
-                          ? {
-                              borderRadius: '16px',
-                              background: 'rgba(15, 23, 42, 0.96)',
-                              backdropFilter: 'blur(16px)',
-                              border: '1px solid rgba(51, 65, 85, 0.8)',
-                              boxShadow: '0 12px 30px -4px rgba(0, 0, 0, 0.5)',
-                              color: '#ffffff',
-                              fontWeight: 600,
-                              fontSize: '12px',
-                            }
-                          : {
-                              borderRadius: '16px',
-                              background: 'rgba(255, 255, 255, 0.96)',
-                              backdropFilter: 'blur(16px)',
-                              border: '1px solid rgba(226, 232, 240, 0.8)',
-                              boxShadow: '0 12px 30px -4px rgba(0, 0, 0, 0.08)',
-                              color: '#0f172a',
-                              fontWeight: 600,
-                              fontSize: '12px',
-                            }
-                      }
-                    />
+                    <Tooltip {...TOOLTIP_PROPS} formatter={(val: number) => formatCurrency(val, settings.currency, settings.showDecimals)} />
                   </PieChart>
                 </ResponsiveContainer>
               </div>
               <div className="mt-2 space-y-1.5 max-h-36 overflow-y-auto pr-1 custom-scrollbar">
                 {categoryChartData.slice(0, 5).map((item) => (
-                  <div key={item.name} className="flex items-center justify-between text-xs p-1 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/60 transition">
+                  <div key={item.name} className="flex items-center justify-between text-xs p-1 rounded-lg hover:bg-muted transition-colors">
                     <div className="flex items-center gap-2 truncate">
-                      <span className="w-2.5 h-2.5 rounded-full flex-shrink-0 shadow-2xs" style={{ backgroundColor: item.color }} />
-                      <span className="text-slate-700 dark:text-slate-300 truncate font-semibold">{item.name}</span>
+                      <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: item.color }} />
+                      <span className="text-fg truncate font-semibold">{item.name}</span>
                     </div>
-                    <span className="text-slate-900 dark:text-white font-bold whitespace-nowrap ml-2">
+                    <span className="text-fg font-semibold whitespace-nowrap ml-2">
                       {formatCurrency(item.value, settings.currency, false)}
                     </span>
                   </div>
@@ -920,15 +723,15 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
       {/* Two Columns: Recent Transactions & Active Budget Health */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Recent Transactions List */}
-        <div className="lg:col-span-2 bg-white/90 dark:bg-slate-900/80 backdrop-blur-md p-5 sm:p-6 rounded-2xl border border-slate-200/70 dark:border-slate-800/80 shadow-[0_2px_16px_rgba(0,0,0,0.03)]">
+        <div className="card lg:col-span-2 p-5 sm:p-6">
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h3 className="text-base font-extrabold text-slate-900 dark:text-white tracking-tight">Recent Transactions</h3>
-              <p className="text-xs text-slate-400 dark:text-slate-500 font-medium">Latest recorded activity in ledger</p>
+              <h3 className="text-base font-semibold text-fg tracking-tight">Recent Transactions</h3>
+              <p className="text-xs text-fg-subtle font-medium">Latest recorded activity in ledger</p>
             </div>
             <button
               onClick={() => onNavigateToTab('transactions')}
-              className="text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 dark:hover:text-indigo-300 flex items-center gap-1 transition-all hover:translate-x-0.5"
+              className="min-h-[36px] text-xs font-semibold text-accent-text hover:underline flex items-center gap-1"
             >
               <span>View All</span>
               <ChevronRight size={14} />
@@ -936,33 +739,29 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
           </div>
 
           {filteredTransactions.length === 0 ? (
-            <div className="text-center py-10 text-slate-400 dark:text-slate-500">
-              <p className="text-sm">No transactions found for this period.</p>
-              <button
-                onClick={onOpenAddModal}
-                className="mt-3 px-4 py-2 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 rounded-xl text-xs font-bold hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition shadow-2xs"
-              >
+            <EmptyState icon={ReceiptText} title="No transactions found for this period.">
+              <button onClick={onOpenAddModal} className="btn btn-primary">
                 + Add your first transaction
               </button>
-            </div>
+            </EmptyState>
           ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+            <div className="divide-y divide-line">
               {filteredTransactions.slice(0, 6).map(renderTransactionRow)}
             </div>
           )}
         </div>
 
         {/* Budget Health Overview */}
-        <div className="bg-white/90 dark:bg-slate-900/80 backdrop-blur-md p-5 sm:p-6 rounded-2xl border border-slate-200/70 dark:border-slate-800/80 shadow-[0_2px_16px_rgba(0,0,0,0.03)] flex flex-col justify-between">
+        <div className="card p-5 sm:p-6 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-4">
               <div>
-                <h3 className="text-base font-extrabold text-slate-900 dark:text-white tracking-tight">Budget Progress</h3>
-                <p className="text-xs text-slate-400 dark:text-slate-500 font-medium">Monthly limits across all accounts</p>
+                <h3 className="text-base font-semibold text-fg tracking-tight">Budget Progress</h3>
+                <p className="text-xs text-fg-subtle font-medium">Monthly limits across all accounts</p>
               </div>
               <button
                 onClick={() => onNavigateToTab('budgets')}
-                className="text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 dark:hover:text-indigo-300 flex items-center gap-1 transition-all hover:translate-x-0.5"
+                className="min-h-[36px] text-xs font-semibold text-accent-text hover:underline flex items-center gap-1"
               >
                 <span>Manage</span>
                 <ChevronRight size={14} />
@@ -970,32 +769,27 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
             </div>
 
             {budgetStatusList.length === 0 ? (
-              <div className="text-center py-8 text-slate-400 dark:text-slate-500 text-xs">
+              <div className="text-center py-8 text-fg-subtle text-xs">
                 No budgets set up yet. Set monthly limits to track your habits.
               </div>
             ) : (
               <div className="space-y-4">
                 {budgetStatusList.slice(0, 4).map((b) => {
-                  let barColor = 'bg-emerald-500';
-                  if (b.isOver) barColor = 'bg-rose-500';
-                  else if (b.isWarning) barColor = 'bg-amber-500';
-
                   return (
                     <div key={b.id} className="space-y-1.5">
                       <div className="flex justify-between items-center text-xs">
-                        <span className="font-bold text-slate-800 dark:text-slate-200 truncate">
+                        <span className="font-semibold text-fg truncate">
                           {b.category?.name || 'Budget'}
                         </span>
-                        <span className="text-slate-500 dark:text-slate-400 font-semibold">
+                        <span className="text-fg-muted font-semibold">
                           {formatCurrency(b.spent, settings.currency, false)} / {formatCurrency(b.monthlyLimit, settings.currency, false)}
                         </span>
                       </div>
-                      <div className="w-full h-2.5 bg-slate-100/90 dark:bg-slate-800/90 rounded-full overflow-hidden p-0.5 border border-slate-200/50 dark:border-slate-700/50">
-                        <div
-                          className={`h-full rounded-full transition-all duration-500 shadow-2xs ${barColor}`}
-                          style={{ width: `${Math.min(b.percentage, 100)}%` }}
-                        />
-                      </div>
+                      <ProgressBar
+                        percentage={b.percentage}
+                        label={`${b.category?.name || 'Budget'} budget used`}
+                        tone={b.isOver ? 'expense' : b.isWarning ? 'warn' : 'income'}
+                      />
                     </div>
                   );
                 })}
@@ -1003,9 +797,9 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
             )}
           </div>
 
-          <div className="pt-4 mt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+          <div className="pt-4 mt-4 border-t border-line flex items-center justify-between text-xs text-fg-muted">
             <span>{budgetStatusList.length} total active budget limits</span>
-            <span className="font-semibold text-indigo-600 dark:text-indigo-400">
+            <span className={`font-semibold ${overBudgets.length > 0 ? 'text-expense-text' : 'text-income-text'}`}>
               {overBudgets.length > 0 ? `${overBudgets.length} exceeded` : 'All healthy'}
             </span>
           </div>

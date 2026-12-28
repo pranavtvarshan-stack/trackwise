@@ -5,12 +5,12 @@ import { Account } from '../../types';
 import { ACCOUNT_TYPE_ICONS, ACCOUNT_TYPE_LABELS, isUsableAccount, touchesAccount } from '../../utils/accounts';
 import { formatCurrency } from '../../utils/formatters';
 import { CategoryIcon } from '../common/CategoryIcon';
-import { CARD_CLASS } from '../common/formStyles';
+import { ACCOUNT_TILES } from '../common/accountTiles';
 import { AccountForm } from './AccountForm';
 import { DeleteAccountDialog } from './DeleteAccountDialog';
 
 const ACTION =
-  'inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-slate-600 dark:text-slate-300 bg-slate-100/80 dark:bg-slate-800 hover:bg-slate-200/80 dark:hover:bg-slate-700 transition disabled:opacity-40 disabled:cursor-not-allowed';
+  'inline-flex items-center gap-1 px-2.5 min-h-[36px] rounded-full text-xs font-semibold text-fg bg-surface hover:bg-muted transition-colors disabled:opacity-40 disabled:cursor-not-allowed';
 
 export const AccountManager: React.FC = () => {
   const { accounts, transactions, accountBalances, totalBalance, defaultAccount, settings, updateAccount, setDefaultAccount } =
@@ -31,30 +31,30 @@ export const AccountManager: React.FC = () => {
     const canDelete = active.some((a) => a.id !== account.id);
     const count = counts.get(account.id) ?? 0;
     return (
-      <li key={account.id} className={`${CARD_CLASS} p-4 sm:p-5 space-y-3`}>
+      <li key={account.id} className={`${ACCOUNT_TILES[account.type]} rounded-3xl p-4 sm:p-5 space-y-3`}>
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center flex-shrink-0">
+            <div className="w-10 h-10 rounded-xl bg-surface text-fg flex items-center justify-center flex-shrink-0">
               <CategoryIcon name={ACCOUNT_TYPE_ICONS[account.type]} size={18} />
             </div>
             <div className="min-w-0">
-              <p className="text-sm font-bold text-slate-900 dark:text-white truncate" title={account.name}>{account.name}</p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              <p className="text-sm font-semibold text-fg truncate" title={account.name}>{account.name}</p>
+              <p className="text-xs text-fg-muted">
                 {ACCOUNT_TYPE_LABELS[account.type]} · {count} transaction{count === 1 ? '' : 's'}
               </p>
             </div>
           </div>
           {isDefault && (
-            <span className="flex-shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-100 dark:border-indigo-800">
+            <span className="flex-shrink-0 px-2 py-0.5 rounded-full text-xs font-semibold bg-accent-soft text-accent-text border border-accent-line">
               Default
             </span>
           )}
         </div>
         <div>
-          <p className={`text-xl font-black tracking-tight ${balance < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'}`}>
+          <p className={`text-2xl font-bold tracking-tight ${balance < 0 ? 'text-expense-text': 'text-fg'}`}>
             {formatCurrency(balance, settings.currency, settings.showDecimals)}
           </p>
-          <p className="text-[11px] text-slate-400 dark:text-slate-500">
+          <p className="text-xs text-fg-muted">
             Opening balance {formatCurrency(account.openingBalance, settings.currency, settings.showDecimals)}
           </p>
         </div>
@@ -87,7 +87,7 @@ export const AccountManager: React.FC = () => {
             onClick={() => setDeleting(account)}
             disabled={!canDelete}
             title={canDelete ? undefined : 'You need at least one other active account'}
-            className={`${ACTION} text-rose-600 dark:text-rose-400`}
+            className={`${ACTION} text-expense-text`}
           >
             <Trash2 size={12} /> Delete
           </button>
@@ -100,10 +100,10 @@ export const AccountManager: React.FC = () => {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl sm:text-2xl font-black tracking-tight text-slate-900 dark:text-white">Accounts</h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400 font-medium mt-0.5">
+          <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-fg">Accounts</h2>
+          <p className="text-xs text-fg-muted font-medium mt-0.5">
             Total balance{' '}
-            <strong className="text-slate-900 dark:text-white">
+            <strong className="text-fg">
               {formatCurrency(totalBalance, settings.currency, settings.showDecimals)}
             </strong>{' '}
             across {accounts.length} account{accounts.length === 1 ? '' : 's'}
@@ -112,7 +112,7 @@ export const AccountManager: React.FC = () => {
         <button
           type="button"
           onClick={() => setEditing('new')}
-          className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm transition self-start sm:self-auto"
+          className="btn btn-primary self-start sm:self-auto"
         >
           <Plus size={15} /> Add account
         </button>
@@ -123,8 +123,8 @@ export const AccountManager: React.FC = () => {
       {archived.length > 0 && (
         <section className="space-y-3">
           <div>
-            <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200">Archived</h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <h3 className="text-sm font-semibold text-fg">Archived</h3>
+            <p className="text-xs text-fg-muted">
               Hidden when adding transactions. Their history and balances still count in your totals.
             </p>
           </div>

@@ -14,6 +14,7 @@ import { useGoogleAuth } from '../../context/GoogleAuthContext';
 import { GOOGLE_PERMISSIONS_URL } from '../../config/appConfig';
 import { clearDisconnectResult, readDisconnectResult } from '../../services/disconnect';
 import { LegalLinks } from '../legal/LegalLinks';
+import { Brand } from '../layout/Brand';
 
 export const LoginPortal: React.FC = () => {
   const {
@@ -40,94 +41,75 @@ export const LoginPortal: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#f8fafc] dark:bg-[#0b0f19] text-slate-800 dark:text-slate-100 flex flex-col justify-between p-4 sm:p-6 lg:p-8 font-['Plus_Jakarta_Sans',sans-serif] relative overflow-hidden transition-colors">
-      {/* Background Ambient Glow */}
-      <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[500px] h-[500px] bg-gradient-to-tr from-indigo-500/20 via-purple-500/15 to-transparent dark:from-indigo-600/25 dark:via-purple-600/20 rounded-full blur-3xl pointer-events-none" />
-
-      {/* Top Bar Branding */}
-      <div className="max-w-6xl w-full mx-auto flex items-center justify-between z-10 pt-safe">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-gradient-to-tr from-indigo-600 via-indigo-500 to-purple-600 flex items-center justify-center text-white shadow-md shadow-indigo-500/25">
-            <Wallet className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="flex items-center gap-1.5">
-              <span className="text-base sm:text-lg font-extrabold tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-slate-900 to-indigo-900 dark:from-white dark:to-indigo-300">
-                TrackWise
-              </span>
-              <span className="text-[10px] font-bold tracking-wider uppercase px-2 py-0.5 bg-indigo-50/90 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 rounded-full border border-indigo-100 dark:border-indigo-800 shadow-2xs">
-                Pro
-              </span>
-            </div>
-          </div>
-        </div>
+    <div className="min-h-screen bg-canvas text-fg flex flex-col justify-between p-4 sm:p-6 lg:p-8">
+      <div className="max-w-6xl w-full mx-auto pt-safe">
+        <Brand />
       </div>
 
       {/* Main Login Card */}
       <div className="max-w-md w-full mx-auto my-auto py-8 z-10">
-        <div className="bg-white/90 dark:bg-slate-900/85 backdrop-blur-2xl rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-[0_8px_32px_rgba(0,0,0,0.06)] dark:shadow-[0_8px_32px_rgba(0,0,0,0.3)] p-6 sm:p-8 text-center animate-fade-in">
-          {/* Logo Badge */}
-          <div className="w-16 h-16 sm:w-18 sm:h-18 rounded-2xl bg-gradient-to-tr from-indigo-600 to-violet-600 mx-auto flex items-center justify-center text-white shadow-lg shadow-indigo-500/30 mb-5 relative group">
-            <div className="absolute inset-0 rounded-2xl bg-indigo-400 blur-lg opacity-40 group-hover:opacity-75 transition-opacity" />
-            <Wallet className="w-8 h-8 relative z-10" />
+        <div className="card p-6 sm:p-8 text-center overflow-hidden animate-fade-in">
+          <div className="relative overflow-hidden -mx-6 sm:-mx-8 -mt-6 sm:-mt-8 mb-6 px-6 py-8 bg-hero text-hero-fg">
+            <span aria-hidden="true" className="absolute -right-12 -top-16 w-44 h-44 rounded-full bg-hero-line/60" />
+            <span aria-hidden="true" className="absolute -left-8 -bottom-10 w-24 h-24 rounded-full border-[14px] border-hero-gold/25" />
+            <div className="relative w-14 h-14 rounded-2xl bg-hero-gold text-hero mx-auto flex items-center justify-center mb-4">
+              <Wallet className="w-7 h-7" aria-hidden="true" />
+            </div>
+            <h1 className="relative text-2xl sm:text-3xl font-bold tracking-tight">Welcome to TrackWise</h1>
+            <p className="relative mt-2 text-sm text-hero-muted leading-relaxed">
+              Your personal wealth manager with real-time Google Sheets backup & offline capabilities.
+            </p>
           </div>
-
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white mb-2">
-            Welcome to TrackWise
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mb-6 font-medium leading-relaxed">
-            Your personal wealth manager with real-time Google Sheets backup & offline capabilities.
-          </p>
 
           {/* Feature Highlights */}
           <div className="space-y-2.5 mb-6 text-left">
-            <div className="flex items-center gap-2.5 p-2.5 rounded-xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800/80 text-xs">
-              <div className="p-1.5 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex-shrink-0">
+            <div className="flex items-center gap-3 p-3 rounded-2xl bg-tile-mint text-sm">
+              <div className="p-2 rounded-xl bg-surface text-fg flex-shrink-0">
                 <FileSpreadsheet size={15} />
               </div>
               <div className="min-w-0">
-                <p className="font-bold text-slate-800 dark:text-slate-200">Google Sheets Sync</p>
-                <p className="text-[11px] text-slate-400 dark:text-slate-500 truncate">Automatic backup to your private Google Drive</p>
+                <p className="font-semibold text-fg">Google Sheets Sync</p>
+                <p className="text-xs text-fg-muted">Automatic backup to your private Google Drive</p>
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5 p-2.5 rounded-xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800/80 text-xs">
-              <div className="p-1.5 rounded-lg bg-indigo-100 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex-shrink-0">
+            <div className="flex items-center gap-3 p-3 rounded-2xl bg-tile-sky text-sm">
+              <div className="p-2 rounded-xl bg-surface text-fg flex-shrink-0">
                 <ShieldCheck size={15} />
               </div>
               <div className="min-w-0">
-                <p className="font-bold text-slate-800 dark:text-slate-200">100% Client-Side Privacy</p>
-                <p className="text-[11px] text-slate-400 dark:text-slate-500 truncate">No 3rd-party servers; direct browser-to-Drive sync</p>
+                <p className="font-semibold text-fg">100% Client-Side Privacy</p>
+                <p className="text-xs text-fg-muted">No 3rd-party servers; direct browser-to-Drive sync</p>
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5 p-2.5 rounded-xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800/80 text-xs">
-              <div className="p-1.5 rounded-lg bg-amber-100 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex-shrink-0">
+            <div className="flex items-center gap-3 p-3 rounded-2xl bg-tile-butter text-sm">
+              <div className="p-2 rounded-xl bg-surface text-fg flex-shrink-0">
                 <WifiOff size={15} />
               </div>
               <div className="min-w-0">
-                <p className="font-bold text-slate-800 dark:text-slate-200">Offline-First Engine</p>
-                <p className="text-[11px] text-slate-400 dark:text-slate-500 truncate">Track expenses anytime, syncs when reconnected</p>
+                <p className="font-semibold text-fg">Offline-First Engine</p>
+                <p className="text-xs text-fg-muted">Track expenses anytime, syncs when reconnected</p>
               </div>
             </div>
           </div>
 
           {/* Helpful iOS Safari Tip Banner (Subtle & Dismissible) */}
           {showIosTip && (
-            <div className="mb-4 p-3 rounded-2xl bg-indigo-50/90 dark:bg-indigo-950/60 border border-indigo-200/80 dark:border-indigo-800/80 text-left flex items-start gap-2.5 animate-fade-in">
-              <div className="p-1.5 rounded-lg bg-indigo-600 text-white flex-shrink-0 mt-0.5">
+            <div className="mb-4 p-3 rounded-2xl bg-accent-soft border border-accent-line text-left flex items-start gap-2.5 animate-fade-in">
+              <div className="p-1.5 rounded-lg bg-accent text-white flex-shrink-0 mt-0.5">
                 <Smartphone size={13} />
               </div>
               <div className="flex-1 min-w-0">
-                <p className="text-xs font-bold text-indigo-950 dark:text-indigo-200">iPhone Tip: Add to Home Screen</p>
-                <p className="text-[11px] text-indigo-800/80 dark:text-indigo-300/80 leading-relaxed mt-0.5">
+                <p className="text-xs font-semibold text-accent-text">iPhone Tip: Add to Home Screen</p>
+                <p className="text-xs text-accent-text leading-relaxed mt-0.5">
                   Tap <strong>Share ➔ &quot;Add to Home Screen&quot;</strong> for the best app experience, and sign in directly inside the installed app!
                 </p>
               </div>
               <button
                 type="button"
                 onClick={handleDismissIosTip}
-                className="text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-200 p-0.5 transition flex-shrink-0 cursor-pointer"
+                className="text-accent-text hover:text-accent-text p-0.5 transition-colors flex-shrink-0 cursor-pointer"
                 aria-label="Dismiss tip"
               >
                 <X size={14} />
@@ -140,8 +122,8 @@ export const LoginPortal: React.FC = () => {
               role="status"
               className={`mb-4 p-3 rounded-xl border text-left flex items-start gap-2.5 text-xs leading-relaxed ${
                 disconnectResult === 'done'
-                  ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-300'
-                  : 'bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800/70 text-amber-900 dark:text-amber-200'
+                  ? 'bg-income-soft border-income-line text-income-text'
+                  : 'bg-warn-soft border-warn-line text-warn-text'
               }`}
             >
               <p className="flex-1">
@@ -151,7 +133,7 @@ export const LoginPortal: React.FC = () => {
                   <>
                     All TrackWise data in this browser has been erased, but Google did not confirm that access was
                     removed. Please remove TrackWise in your{' '}
-                    <a href={GOOGLE_PERMISSIONS_URL} target="_blank" rel="noreferrer" className="font-bold underline">
+                    <a href={GOOGLE_PERMISSIONS_URL} target="_blank" rel="noreferrer" className="font-semibold underline">
                       Google Account permissions
                     </a>
                     .
@@ -174,15 +156,15 @@ export const LoginPortal: React.FC = () => {
 
           {/* Inline Error Message */}
           {authError && (
-            <div className="mb-4 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 text-left flex items-start gap-2.5 animate-fade-in">
-              <AlertCircle size={15} className="text-rose-600 dark:text-rose-400 flex-shrink-0 mt-0.5" />
-              <p className="text-xs text-rose-700 dark:text-rose-300 flex-1 leading-relaxed">
+            <div className="mb-4 p-3 rounded-xl bg-expense-soft border border-expense-line text-left flex items-start gap-2.5 animate-fade-in">
+              <AlertCircle size={15} className="text-expense-text flex-shrink-0 mt-0.5" />
+              <p className="text-xs text-expense-text flex-1 leading-relaxed">
                 {authError}
               </p>
               <button
                 type="button"
                 onClick={clearAuthError}
-                className="text-rose-400 hover:text-rose-600 dark:hover:text-rose-200 transition flex-shrink-0 cursor-pointer"
+                className="text-expense-text hover:text-expense-text transition-colors flex-shrink-0 cursor-pointer"
                 aria-label="Dismiss error"
               >
                 <X size={14} />
@@ -195,11 +177,11 @@ export const LoginPortal: React.FC = () => {
             <button
               onClick={loginWithGoogle}
               disabled={isAuthenticating}
-              className="w-full flex items-center justify-center gap-3 px-5 py-3.5 bg-white hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700/80 disabled:opacity-70 disabled:cursor-wait text-slate-800 dark:text-white font-bold text-sm rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm hover:shadow-md transition-all active:scale-98 group cursor-pointer"
+              className="w-full flex items-center justify-center gap-3 px-5 py-3.5 bg-surface hover:bg-muted disabled:opacity-70 disabled:cursor-wait text-fg font-semibold text-sm rounded-full border border-line-strong transition-colors cursor-pointer"
             >
               {isAuthenticating ? (
                 <>
-                  <Loader2 size={18} className="animate-spin text-indigo-600 dark:text-indigo-400" />
+                  <Loader2 size={18} className="animate-spin text-accent-text" />
                   <span>Connecting to Google Drive...</span>
                 </>
               ) : (
@@ -224,7 +206,7 @@ export const LoginPortal: React.FC = () => {
                     />
                   </svg>
                   <span>Sign in with Google</span>
-                  <ArrowRight size={15} className="text-slate-400 group-hover:translate-x-1 transition-transform ml-auto" />
+                  <ArrowRight size={15} className="text-fg-subtle ml-auto" />
                 </>
               )}
             </button>
@@ -233,7 +215,7 @@ export const LoginPortal: React.FC = () => {
             <button
               onClick={continueOffline}
               disabled={isAuthenticating}
-              className="w-full py-2.5 px-4 text-xs font-semibold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 disabled:opacity-50 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800/60 transition cursor-pointer"
+              className="btn text-fg-muted hover:text-fg hover:bg-muted w-full"
             >
               Continue Offline (Local Storage Only)
             </button>
@@ -243,11 +225,11 @@ export const LoginPortal: React.FC = () => {
 
       {/* Footer Security Guarantee */}
       <div className="max-w-md w-full mx-auto text-center z-10 pb-safe">
-        <p className="text-[11px] text-slate-400 dark:text-slate-500 flex items-center justify-center gap-1.5 font-medium">
-          <ShieldCheck size={13} className="text-emerald-500" />
+        <p className="text-xs text-fg-subtle flex items-center justify-center gap-1.5 font-medium">
+          <ShieldCheck size={13} className="text-income-text" />
           <span>Local-First Architecture • You control 100% of your data</span>
         </p>
-        <LegalLinks className="mt-3 justify-center text-slate-400 dark:text-slate-500" />
+        <LegalLinks className="mt-3 justify-center text-fg-subtle" />
       </div>
     </div>
   );

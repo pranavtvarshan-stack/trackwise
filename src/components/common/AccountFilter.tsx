@@ -13,7 +13,7 @@ export const AccountFilter: React.FC<AccountFilterProps> = ({ className = '' }) 
       aria-label="Account"
       value={filters.accountId}
       onChange={(e) => setFilters((prev) => ({ ...prev, accountId: e.target.value }))}
-      className={`p-2 bg-indigo-50/70 dark:bg-indigo-950/60 border border-indigo-200/80 dark:border-indigo-800/80 rounded-xl text-xs font-bold text-indigo-900 dark:text-indigo-300 outline-none focus:ring-2 focus:ring-indigo-500/30 ${className}`}
+      className={`pill-select ${filters.accountId !== 'all' ? 'pill-select-active' : ''} ${className}`}
     >
       <option value="all">All Accounts</option>
       {accounts.map((a) => (

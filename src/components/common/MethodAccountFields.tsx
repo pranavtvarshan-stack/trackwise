@@ -1,4 +1,5 @@
 import React from 'react';
+import { ArrowRight } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
 import { accountForMethod, isCashMethod, isUsableAccount, methodFitsAccount } from '../../utils/accounts';
 import { AccountSelect } from './AccountSelect';
@@ -32,8 +33,8 @@ export const MethodAccountFields: React.FC<MethodAccountFieldsProps> = ({
 
   return (
     <div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div>
+      <div className="relative grid grid-cols-1 sm:grid-cols-2 rounded-2xl border border-line bg-muted divide-y sm:divide-y-0 sm:divide-x divide-line">
+        <div className="min-w-0 p-3.5 sm:pr-5">
           <label htmlFor={`${idPrefix}-method`} className={LABEL_CLASS}>Payment method</label>
           <PaymentMethodSelect
             id={`${idPrefix}-method`}
@@ -41,7 +42,13 @@ export const MethodAccountFields: React.FC<MethodAccountFieldsProps> = ({
             onChange={(method) => onChange(method, accountForMethod(accounts, method, accountId))}
           />
         </div>
-        <div>
+        <span
+          aria-hidden="true"
+          className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-10 w-6 h-6 rounded-full bg-surface border border-line-strong text-fg-subtle flex items-center justify-center"
+        >
+          <ArrowRight size={13} className="rotate-90 sm:rotate-0" />
+        </span>
+        <div className="min-w-0 p-3.5 sm:pl-5">
           <label htmlFor={`${idPrefix}-account`} className={LABEL_CLASS}>Account *</label>
           <AccountSelect
             id={`${idPrefix}-account`}
@@ -53,14 +60,14 @@ export const MethodAccountFields: React.FC<MethodAccountFieldsProps> = ({
         </div>
       </div>
       {choices.length === 0 ? (
-        <p role="alert" className="mt-1.5 text-xs font-medium text-amber-700 dark:text-amber-400">
+        <p role="alert" className="mt-1.5 text-xs font-medium text-warn-text">
           {isCash
             ? 'You have no cash account yet. Add one on the Accounts page to record cash payments.'
             : 'You have no bank account yet. Add one on the Accounts page to record online payments.'}
         </p>
       ) : (
         wasCorrected && (
-          <p role="status" className="mt-1.5 text-xs font-medium text-amber-700 dark:text-amber-400">
+          <p role="status" className="mt-1.5 text-xs font-medium text-warn-text">
             This was saved with a payment method that does not go with its account. The method has been changed to
             match. Check both before you save.
           </p>

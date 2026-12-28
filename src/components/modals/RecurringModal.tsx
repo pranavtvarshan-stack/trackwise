@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { X } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
+import { optionDot } from '../common/optionDot';
 import { EntryType, PaymentMethod, RecurringTransaction } from '../../types';
 import { MethodAccountFields } from '../common/MethodAccountFields';
 import { alignPaymentMethod, defaultPaymentMethodFor, isCashMethod, methodFitsAccount } from '../../utils/accounts';
@@ -146,15 +147,16 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in">
-      <div className="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-2xl shadow-2xl max-w-lg w-full max-h-[92dvh] sm:max-h-[88vh] flex flex-col overflow-hidden border border-slate-100 dark:border-slate-800 pb-safe sm:pb-0">
-        <div className="flex items-center justify-between px-5 sm:px-6 py-3.5 sm:py-4 border-b border-slate-100 dark:border-slate-800">
-          <h2 className="text-base sm:text-xl font-bold text-slate-800 dark:text-white">
+    <div className="!m-0 fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 animate-scrim">
+      <div role="dialog" aria-modal="true" aria-labelledby="recurringModal-title" className="animate-sheet bg-surface rounded-t-3xl sm:rounded-2xl shadow-overlay max-w-lg w-full max-h-[92dvh] sm:max-h-[88vh] flex flex-col overflow-hidden border border-line pb-safe sm:pb-0">
+        <div className="flex items-center justify-between px-5 sm:px-6 py-3.5 sm:py-4 border-b border-line">
+          <h2 id="recurringModal-title" className="text-base sm:text-xl font-semibold text-fg">
             {recurringToEdit ? 'Edit Recurring / Subscription' : 'Add Recurring Payment / Income'}
           </h2>
           <button
             onClick={onClose}
-            className="p-1.5 sm:p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+            aria-label="Close"
+            className="icon-btn"
           >
             <X size={19} />
           </button>
@@ -162,24 +164,24 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
 
         <form onSubmit={handleSubmit} className="p-4 sm:p-6 overflow-y-auto space-y-4 flex-1">
           {error && (
-            <div className="p-3 text-sm text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/60 rounded-xl">
+            <div className="p-3 text-sm text-expense-text bg-expense-soft border border-expense-line rounded-xl">
               {error}
             </div>
           )}
 
           {/* Type Toggle */}
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
               Type
             </label>
-            <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
+            <div className="grid grid-cols-2 gap-2 p-1 bg-muted rounded-xl">
               <button
                 type="button"
                 onClick={() => setType('expense')}
-                className={`py-2 text-sm font-semibold rounded-lg transition-all ${
+                className={`py-2 text-sm font-semibold rounded-lg transition-colors ${
                   type === 'expense'
-                    ? 'bg-rose-500 text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    ? 'bg-expense text-white'
+                    : 'text-fg-muted hover:text-fg'
                 }`}
               >
                 Recurring Bill (-)
@@ -187,10 +189,10 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
               <button
                 type="button"
                 onClick={() => setType('income')}
-                className={`py-2 text-sm font-semibold rounded-lg transition-all ${
+                className={`py-2 text-sm font-semibold rounded-lg transition-colors ${
                   type === 'income'
-                    ? 'bg-emerald-500 text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    ? 'bg-income text-white'
+                    : 'text-fg-muted hover:text-fg'
                 }`}
               >
                 Recurring Income (+)
@@ -199,7 +201,7 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
               Title / Subscription Name *
             </label>
             <input
@@ -207,14 +209,14 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
               placeholder="e.g. Netflix, Rent, Gym, Cloud Hosting"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-white font-medium text-sm outline-none focus:bg-white dark:focus:bg-slate-800 focus:border-indigo-500"
+              className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
               required
             />
           </div>
 
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+              <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
                 Amount ({settings.currency.symbol}) *
               </label>
               <input
@@ -223,19 +225,19 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
                 placeholder="0.00"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
-                className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-white font-bold text-base outline-none focus:bg-white dark:focus:bg-slate-800 focus:border-indigo-500"
+                className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
                 required
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+              <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
                 Frequency *
               </label>
               <select
                 value={frequency}
                 onChange={(e) => setFrequency(e.target.value as RecurringTransaction['frequency'])}
-                className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-white text-sm outline-none font-medium"
+                className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
               >
                 <option value="daily">Daily</option>
                 <option value="weekly">Weekly</option>
@@ -247,16 +249,16 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
 
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+              <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
                 Category *
               </label>
               <select
                 value={categoryId}
                 onChange={(e) => setCategoryId(e.target.value)}
-                className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-white text-sm outline-none font-medium"
+                className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
               >
                 {availableCategories.map((c) => (
-                  <option key={c.id} value={c.id}>
+                  <option key={c.id} value={c.id} style={optionDot(c.color)}>
                     {c.name}
                   </option>
                 ))}
@@ -264,14 +266,14 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+              <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
                 Next Due Date *
               </label>
               <input
                 type="date"
                 value={nextDueDate}
                 onChange={(e) => setNextDueDate(e.target.value)}
-                className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-white text-sm outline-none font-medium"
+                className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
                 required
               />
             </div>
@@ -286,7 +288,7 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
           />
 
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
               Notes
             </label>
             <input
@@ -294,21 +296,21 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
               placeholder="e.g. Account number, contract expiration date"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-white text-xs outline-none focus:bg-white dark:focus:bg-slate-800 focus:border-indigo-500"
+              className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
             />
           </div>
 
-          <div className="pt-3 flex items-center justify-end gap-3 border-t border-slate-100 dark:border-slate-800">
+          <div className="pt-3 flex items-center justify-end gap-3 border-t border-line">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2.5 text-sm font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition"
+              className="btn text-fg-muted hover:text-fg hover:bg-muted"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="px-6 py-2.5 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-md shadow-indigo-200 dark:shadow-none hover:shadow-lg transition"
+              className="btn btn-primary"
             >
               {recurringToEdit ? 'Save Changes' : 'Add Subscription'}
             </button>

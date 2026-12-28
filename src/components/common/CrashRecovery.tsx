@@ -47,34 +47,34 @@ export const CrashRecovery: React.FC = () => {
     return (
       <button
         onClick={() => setIsOpen(true)}
-        className="w-full sm:w-auto flex items-center justify-center gap-2 px-3 py-2.5 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-medium rounded-xl transition whitespace-nowrap"
+        className="w-full sm:w-auto flex items-center justify-center gap-2 px-3 py-2.5 border border-line hover:bg-muted text-fg-muted text-xs font-medium rounded-xl transition-colors whitespace-nowrap"
       >
-        <Trash2 size={14} className="text-rose-500" />
+        <Trash2 size={14} className="text-expense-text" />
         <span>Clear Cache & Data</span>
       </button>
     );
   }
 
   return (
-    <div className="w-full text-left border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
-      <p className="text-xs text-slate-600 dark:text-slate-300">
+    <div className="w-full text-left border border-line rounded-xl p-4 space-y-3">
+      <p className="text-xs text-fg-muted">
         If reloading does not help, you can erase the TrackWise data on this device and start again. Changes that have
         not synced to Google Sheets will be lost, so download a backup first. You can restore it in Settings.
       </p>
       <button
         onClick={backUp}
         disabled={busy}
-        className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-semibold rounded-xl transition"
+        className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-income hover:bg-income-hover disabled:opacity-50 text-white text-sm font-semibold rounded-xl transition-colors"
       >
         <Download size={16} />
         <span>Download JSON Backup</span>
       </button>
-      {saved && <p role="status" className="text-xs font-medium text-emerald-700 dark:text-emerald-400">{saved}</p>}
-      {error && <p role="alert" className="text-xs font-medium text-rose-700 dark:text-rose-400">{error}</p>}
+      {saved && <p role="status" className="text-xs font-medium text-income-text">{saved}</p>}
+      {error && <p role="alert" className="text-xs font-medium text-expense-text">{error}</p>}
       <button
         onClick={erase}
         disabled={busy}
-        className="w-full flex items-center justify-center gap-2 px-4 py-2.5 border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 disabled:opacity-50 text-sm font-semibold rounded-xl transition"
+        className="w-full flex items-center justify-center gap-2 px-4 py-2.5 border border-expense-line text-expense-text hover:bg-expense-soft disabled:opacity-50 text-sm font-semibold rounded-xl transition-colors"
       >
         <Trash2 size={16} />
         <span>Erase data and reload</span>

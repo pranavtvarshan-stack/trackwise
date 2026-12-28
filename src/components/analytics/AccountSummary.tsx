@@ -15,9 +15,9 @@ export const AccountSummary: React.FC = () => {
 
   return (
     <div className={`${CARD_CLASS} overflow-hidden`}>
-      <div className="p-5 border-b border-slate-100 dark:border-slate-800">
-        <h3 className="text-base font-bold text-slate-800 dark:text-slate-200">Account Summary</h3>
-        <p className="text-xs text-slate-500 dark:text-slate-400">
+      <div className="p-5 border-b border-line">
+        <h3 className="text-base font-semibold text-fg">Account Summary</h3>
+        <p className="text-xs text-fg-muted">
           Current balances, and what moved in the selected period. Transfers between your accounts are not income or
           expenses.
         </p>
@@ -25,7 +25,7 @@ export const AccountSummary: React.FC = () => {
       <div className="overflow-x-auto">
         <table className="w-full text-left border-collapse text-xs whitespace-nowrap">
           <thead>
-            <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 font-semibold uppercase tracking-wider">
+            <tr className="bg-muted border-b border-line text-fg-muted font-semibold uppercase tracking-wider">
               <th className="py-3 px-5">Account</th>
               <th className="py-3 px-4 text-right">Income</th>
               <th className="py-3 px-4 text-right">Expenses</th>
@@ -34,20 +34,20 @@ export const AccountSummary: React.FC = () => {
               <th className="py-3 px-5 text-right">Balance now</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-slate-600 dark:text-slate-300">
+          <tbody className="divide-y divide-line text-fg-muted">
             {rows.map((a) => {
               const moved = activity.get(a.id) ?? NO_ACTIVITY;
               return (
                 <tr key={a.id}>
-                  <td className="py-3 px-5 font-bold text-slate-800 dark:text-slate-200">
+                  <td className="py-3 px-5 font-semibold text-fg">
                     {a.name}
-                    {a.isArchived && <span className="font-medium text-slate-400"> (archived)</span>}
+                    {a.isArchived && <span className="font-medium text-fg-subtle"> (archived)</span>}
                   </td>
                   <td className="py-3 px-4 text-right">{money(moved.income)}</td>
                   <td className="py-3 px-4 text-right">{money(moved.expense)}</td>
                   <td className="py-3 px-4 text-right">{money(moved.transferIn)}</td>
                   <td className="py-3 px-4 text-right">{money(moved.transferOut)}</td>
-                  <td className="py-3 px-5 text-right font-bold text-slate-900 dark:text-white">
+                  <td className="py-3 px-5 text-right font-semibold text-fg">
                     {money(accountBalances.get(a.id) ?? 0)}
                   </td>
                 </tr>
@@ -56,11 +56,11 @@ export const AccountSummary: React.FC = () => {
           </tbody>
           {isAll && (
             <tfoot>
-              <tr className="bg-slate-50 dark:bg-slate-800/70 border-t border-slate-200 dark:border-slate-700 font-bold text-slate-900 dark:text-white">
+              <tr className="bg-muted border-t border-line font-semibold text-fg">
                 <td className="py-3 px-5">All accounts</td>
                 <td className="py-3 px-4 text-right">{money(totals.income)}</td>
                 <td className="py-3 px-4 text-right">{money(totals.expense)}</td>
-                <td className="py-3 px-4 text-right font-medium text-slate-400" colSpan={2}>not counted</td>
+                <td className="py-3 px-4 text-right font-medium text-fg-subtle" colSpan={2}>not counted</td>
                 <td className="py-3 px-5 text-right">{money(totalBalance)}</td>
               </tr>
             </tfoot>

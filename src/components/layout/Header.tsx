@@ -1,7 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { 
   Plus, 
-  Wallet, 
   Download, 
   Upload, 
   Bell, 
@@ -16,15 +15,17 @@ import {
 } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
 import { useGoogleAuth } from '../../context/GoogleAuthContext';
+import { Brand } from './Brand';
 
 interface HeaderProps {
+  title: string;
   onOpenAddModal: () => void;
   onNavigateToTab: (tab: string) => void;
   onOpenCsvModal: () => void;
   onManualSync: () => Promise<boolean>;
 }
 
-export const Header: React.FC<HeaderProps> = ({ onOpenAddModal, onNavigateToTab, onOpenCsvModal, onManualSync }) => {
+export const Header: React.FC<HeaderProps> = ({ title, onOpenAddModal, onNavigateToTab, onOpenCsvModal, onManualSync }) => {
   const { 
     recurring, 
     exportJSON, 
@@ -92,37 +93,20 @@ export const Header: React.FC<HeaderProps> = ({ onOpenAddModal, onNavigateToTab,
   };
 
   return (
-    <header className="sticky top-0 z-30 bg-white/85 dark:bg-slate-900/85 backdrop-blur-xl border-b border-slate-200/60 dark:border-slate-800/80 shadow-[0_1px_3px_rgba(0,0,0,0.03)] pt-safe transition-all">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 sm:py-3.5">
-        <div className="flex items-center justify-between min-h-[40px] sm:min-h-[46px]">
-          {/* Logo & Brand Identity */}
-          <div className="flex items-center gap-2.5 sm:gap-3">
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-gradient-to-tr from-indigo-600 via-indigo-500 to-purple-600 flex items-center justify-center text-white shadow-md shadow-indigo-500/25 ring-1 ring-black/5 flex-shrink-0 transition-transform active:scale-95">
-              <Wallet className="w-4 h-4 sm:w-5 sm:h-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-1.5 sm:gap-2">
-                <span className="text-base sm:text-lg font-extrabold tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-slate-950 via-slate-800 to-indigo-900 dark:from-white dark:via-slate-200 dark:to-indigo-300">
-                  TrackWise
-                </span>
-                <span className="hidden sm:inline-flex text-[9px] sm:text-[10px] font-bold tracking-wider uppercase px-2 py-0.5 bg-indigo-50/90 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 rounded-full border border-indigo-100/80 dark:border-indigo-800/70 shadow-2xs">
-                  Pro
-                </span>
-              </div>
-              <p className="text-[11px] font-medium text-slate-400 dark:text-slate-500 hidden sm:block tracking-tight">
-                Personal Wealth & Expense Manager
-              </p>
-            </div>
-          </div>
+    <header className="sticky top-0 z-20 bg-canvas pt-safe">
+      <div className="max-w-[1640px] mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="flex items-center justify-between gap-2 h-16 lg:h-20">
+          <Brand className="lg:hidden flex-1 min-w-0" />
+          <span className="hidden lg:block text-2xl font-bold tracking-tight text-fg">{title}</span>
 
           {/* Right Action Items */}
-          <div className="flex items-center gap-1.5 sm:gap-2.5">
+          <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
             {/* Currency Indicator */}
             <div 
-              className="hidden sm:flex items-center gap-1 px-2.5 py-1.5 bg-slate-100/80 dark:bg-slate-800/80 hover:bg-slate-200/60 dark:hover:bg-slate-700/60 text-slate-700 dark:text-slate-200 rounded-xl text-[11px] sm:text-xs font-bold border border-slate-200/70 dark:border-slate-700/70 select-none shadow-2xs transition"
+              className="hidden sm:flex items-center gap-1 px-1 text-fg-muted text-xs font-semibold select-none"
               title="Default Currency: Indian Rupee (₹ INR)"
             >
-              <span className="text-indigo-600 dark:text-indigo-400 font-extrabold">₹</span>
+              <span>₹</span>
               <span className="tracking-wide">INR</span>
             </div>
 
@@ -130,23 +114,23 @@ export const Header: React.FC<HeaderProps> = ({ onOpenAddModal, onNavigateToTab,
             {user ? (
               <>
                 {syncInfo.syncState === 'syncing' || manualSyncing ? (
-                  <div className="flex items-center gap-1 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/80 dark:border-indigo-800/80 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold">
-                    <RefreshCw size={12} className="animate-spin text-indigo-600 dark:text-indigo-400" />
+                  <div className="flex items-center gap-1 h-10 px-3 rounded-full bg-accent-soft border border-accent-line text-accent-text text-xs font-semibold">
+                    <RefreshCw size={12} className="animate-spin text-accent-text" />
                     <span className="hidden sm:inline">Syncing...</span>
                   </div>
                 ) : isTokenExpired || syncInfo.syncState === 'token_expired' ? (
                   <button
                     onClick={reconnectSync}
-                    className="flex items-center gap-1 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/60 border border-amber-200/80 dark:border-amber-800/80 text-amber-800 dark:text-amber-200 text-[11px] font-bold shadow-2xs transition hover:bg-amber-100"
+                    className="flex items-center gap-1 h-10 px-3 rounded-full bg-warn-soft border border-warn-line text-warn-text text-xs font-semibold transition-colors hover:bg-warn-soft"
                     title="Google Token Expired. Tap to reconnect Google Sheets sync"
                   >
-                    <AlertTriangle size={12} className="text-amber-600 dark:text-amber-400" />
+                    <AlertTriangle size={12} className="text-warn-text" />
                     <span>Reconnect</span>
                   </button>
                 ) : syncInfo.syncState === 'error' ? (
                   <button
                     onClick={handleManualSync}
-                    className="flex items-center gap-1 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200/80 dark:border-rose-800/80 text-rose-700 dark:text-rose-300 text-[11px] font-bold shadow-2xs transition hover:bg-rose-100"
+                    className="flex items-center gap-1 h-10 px-3 rounded-full bg-expense-soft border border-expense-line text-expense-text text-xs font-semibold transition-colors hover:bg-expense-soft"
                     title={`${syncInfo.errorMessage || 'Google Sheets sync failed.'} Tap to try again.`}
                   >
                     <AlertTriangle size={12} />
@@ -154,10 +138,10 @@ export const Header: React.FC<HeaderProps> = ({ onOpenAddModal, onNavigateToTab,
                   </button>
                 ) : !syncInfo.lastSyncedAt ? null : (
                   <div 
-                    className="hidden lg:flex items-center gap-1 px-2 py-1 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/60 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold"
+                    className="hidden lg:flex items-center gap-1 px-2.5 py-1 rounded-full bg-income-soft text-income-text text-xs font-semibold"
                     title={`Google Sheet Synced at ${new Date(syncInfo.lastSyncedAt).toLocaleTimeString()}`}
                   >
-                    <Check size={12} className="text-emerald-600 dark:text-emerald-400" />
+                    <Check size={12} className="text-income-text" />
                     <span>Synced</span>
                   </div>
                 )}
@@ -166,7 +150,9 @@ export const Header: React.FC<HeaderProps> = ({ onOpenAddModal, onNavigateToTab,
                 <div className="relative">
                   <button
                     onClick={() => setShowUserMenu(!showUserMenu)}
-                    className="flex items-center gap-1.5 p-1 rounded-xl border border-slate-200/70 dark:border-slate-700/80 hover:border-slate-300 dark:hover:border-slate-600 transition bg-white/50 dark:bg-slate-800/50 shadow-2xs"
+                    className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-surface border border-line hover:bg-muted transition-colors"
+                    aria-label="Google account"
+                    aria-expanded={showUserMenu}
                     title={`${user.name} (${user.email})`}
                   >
                     {user.picture && !avatarError ? (
@@ -175,10 +161,10 @@ export const Header: React.FC<HeaderProps> = ({ onOpenAddModal, onNavigateToTab,
                         alt={user.name}
                         referrerPolicy="no-referrer"
                         onError={() => setAvatarError(true)}
-                        className="w-7 h-7 rounded-lg object-cover"
+                        className="w-7 h-7 rounded-full object-cover"
                       />
                     ) : (
-                      <div className="w-7 h-7 rounded-lg bg-indigo-600 text-white font-bold text-xs flex items-center justify-center">
+                      <div className="w-7 h-7 rounded-full bg-accent text-white font-semibold text-xs flex items-center justify-center">
                         {user.name.charAt(0).toUpperCase()}
                       </div>
                     )}
@@ -187,11 +173,11 @@ export const Header: React.FC<HeaderProps> = ({ onOpenAddModal, onNavigateToTab,
                   {showUserMenu && (
                     <>
                       <div className="fixed inset-0 z-40" onClick={() => setShowUserMenu(false)} />
-                      <div className="absolute right-0 mt-2 w-64 bg-white/95 dark:bg-slate-900/95 backdrop-blur-2xl rounded-2xl shadow-2xl border border-slate-200/80 dark:border-slate-800 py-2.5 z-50 text-xs animate-fade-in divide-y divide-slate-100 dark:divide-slate-800">
+                      <div className="absolute right-0 mt-2 w-64 bg-surface rounded-xl shadow-overlay border border-line py-1.5 z-50 text-sm animate-fade-in divide-y divide-line">
                         {/* User Identity Header */}
                         <div className="px-4 py-2">
-                          <p className="font-bold text-slate-800 dark:text-white truncate">{user.name}</p>
-                          <p className="text-[11px] text-slate-400 dark:text-slate-500 truncate">{user.email}</p>
+                          <p className="font-semibold text-fg truncate">{user.name}</p>
+                          <p className="text-xs text-fg-subtle truncate">{user.email}</p>
                         </div>
 
                         {/* Actions */}
@@ -201,19 +187,19 @@ export const Header: React.FC<HeaderProps> = ({ onOpenAddModal, onNavigateToTab,
                               href={syncInfo.spreadsheetUrl}
                               target="_blank"
                               rel="noreferrer"
-                              className="w-full text-left px-4 py-2 hover:bg-indigo-50/50 dark:hover:bg-indigo-950/40 flex items-center gap-2.5 text-slate-700 dark:text-slate-200 font-medium transition"
+                              className="w-full text-left px-4 py-3 hover:bg-accent-soft flex items-center gap-2.5 text-fg font-medium transition-colors"
                             >
-                              <FileSpreadsheet size={14} className="text-emerald-600 dark:text-emerald-400" />
+                              <FileSpreadsheet size={14} className="text-income-text" />
                               <span>Open Google Sheet</span>
-                              <ExternalLink size={12} className="text-slate-400 ml-auto" />
+                              <ExternalLink size={12} className="text-fg-subtle ml-auto" />
                             </a>
                           )}
                           <button
                             onClick={handleManualSync}
                             disabled={manualSyncing}
-                            className="w-full text-left px-4 py-2 hover:bg-slate-50 dark:hover:bg-slate-800/50 flex items-center gap-2.5 text-slate-700 dark:text-slate-200 font-medium transition"
+                            className="w-full text-left px-4 py-3 hover:bg-muted flex items-center gap-2.5 text-fg font-medium transition-colors"
                           >
-                            <RefreshCw size={14} className={`text-indigo-600 dark:text-indigo-400 ${manualSyncing ? 'animate-spin' : ''}`} />
+                            <RefreshCw size={14} className={`text-accent-text ${manualSyncing ? 'animate-spin': ''}`} />
                             <span>Sync Now</span>
                           </button>
                         </div>
@@ -225,7 +211,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenAddModal, onNavigateToTab,
                               logout();
                               setShowUserMenu(false);
                             }}
-                            className="w-full text-left px-4 py-2 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-2.5 text-rose-600 dark:text-rose-400 font-medium transition"
+                            className="w-full text-left px-4 py-3 hover:bg-expense-soft flex items-center gap-2.5 text-expense-text font-medium transition-colors"
                           >
                             <LogOut size={14} />
                             <span>Sign Out</span>
@@ -240,7 +226,8 @@ export const Header: React.FC<HeaderProps> = ({ onOpenAddModal, onNavigateToTab,
               /* Offline Mode: Sign In to Backup Button */
               <button
                 onClick={loginWithGoogle}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-2 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700/80 rounded-xl text-xs font-bold transition shadow-2xs active:scale-95"
+                aria-label="Sign in to Backup"
+                className="btn btn-secondary px-3"
                 title="Sign in with Google to auto-sync with Google Sheets"
               >
                 <svg className="w-3.5 h-3.5 flex-shrink-0" viewBox="0 0 24 24">
@@ -250,30 +237,29 @@ export const Header: React.FC<HeaderProps> = ({ onOpenAddModal, onNavigateToTab,
                   <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
                 </svg>
                 <span className="hidden sm:inline">Sign in to Backup</span>
-                <span className="sm:hidden">Backup</span>
               </button>
             )}
 
             {/* Dark / Light Mode Toggle Button */}
             <button
               onClick={toggleTheme}
-              className="w-9 h-9 sm:w-auto sm:h-auto p-2 sm:px-2.5 sm:py-2 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-slate-800/80 rounded-xl transition border border-slate-200/60 dark:border-slate-800 shadow-2xs"
+              className="inline-flex items-center justify-center flex-shrink-0 w-10 h-10 rounded-full bg-surface border border-line text-fg-muted hover:text-fg hover:bg-muted transition-colors"
               title={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
               aria-label="Toggle theme"
             >
-              {isDark ? <Sun size={17} className="text-amber-400 animate-fade-in" /> : <Moon size={17} className="text-slate-600 dark:text-slate-300 animate-fade-in" />}
+              {isDark ? <Sun size={17} className="text-warn-text animate-fade-in" /> : <Moon size={17} className="text-fg-muted animate-fade-in" />}
             </button>
 
             {/* Recurring Due Alert Badge */}
             {dueRecurring.length > 0 && (
               <button
                 onClick={() => onNavigateToTab('recurring')}
-                className="relative flex items-center justify-center gap-1.5 w-9 h-9 sm:w-auto sm:h-auto p-2 sm:px-2.5 sm:py-2 bg-amber-50/90 dark:bg-amber-950/60 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-200 border border-amber-200/80 dark:border-amber-800/80 rounded-xl text-[11px] sm:text-xs font-semibold shadow-2xs transition active:scale-95"
+                className="inline-flex items-center justify-center gap-1.5 h-10 px-3 rounded-full bg-warn-soft hover:bg-warn-line/60 text-warn-text border border-warn-line text-xs font-semibold transition-colors"
+                aria-label={`${dueRecurring.length} bills due`}
                 title={`${dueRecurring.length} bill(s) due for payment`}
               >
-                <Bell size={16} className="text-amber-600 dark:text-amber-400 animate-pulse" />
-                <span className="hidden sm:inline font-bold">{dueRecurring.length} Due</span>
-                <span className="absolute -top-1 -right-1 sm:static w-2 h-2 rounded-full bg-amber-500 animate-ping"></span>
+                <Bell size={16} className="text-warn-text" />
+                <span>{dueRecurring.length}<span className="hidden sm:inline"> Due</span></span>
               </button>
             )}
 
@@ -281,7 +267,9 @@ export const Header: React.FC<HeaderProps> = ({ onOpenAddModal, onNavigateToTab,
             <div className="relative">
               <button
                 onClick={() => setShowExportMenu(!showExportMenu)}
-                className="w-9 h-9 sm:w-auto sm:h-auto p-2 sm:px-2.5 sm:py-2 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-slate-800/80 active:bg-slate-200/70 rounded-xl transition border border-slate-200/60 dark:border-slate-800 shadow-2xs"
+                className="inline-flex items-center justify-center flex-shrink-0 w-10 h-10 rounded-full bg-surface border border-line text-fg-muted hover:text-fg hover:bg-muted transition-colors"
+                aria-label="Backup and export"
+                aria-expanded={showExportMenu}
                 title="Backup & Export Actions"
               >
                 <Download size={17} />
@@ -293,16 +281,16 @@ export const Header: React.FC<HeaderProps> = ({ onOpenAddModal, onNavigateToTab,
                     className="fixed inset-0 z-40" 
                     onClick={() => setShowExportMenu(false)}
                   />
-                  <div className="absolute right-0 mt-2 w-56 bg-white/95 dark:bg-slate-900/95 backdrop-blur-2xl rounded-2xl shadow-2xl border border-slate-200/80 dark:border-slate-800 py-2 z-50 text-xs animate-fade-in divide-y divide-slate-100 dark:divide-slate-800">
+                  <div className="absolute right-0 mt-2 w-56 bg-surface rounded-xl shadow-overlay border border-line py-1.5 z-50 text-sm animate-fade-in divide-y divide-line">
                     <div className="py-1">
                       <button
                         onClick={() => {
                           exportCSV();
                           setShowExportMenu(false);
                         }}
-                        className="w-full text-left px-4 py-2.5 hover:bg-indigo-50/50 dark:hover:bg-indigo-950/40 flex items-center gap-2.5 text-slate-700 dark:text-slate-200 font-medium transition"
+                        className="w-full text-left px-4 py-3 hover:bg-accent-soft flex items-center gap-2.5 text-fg font-medium transition-colors"
                       >
-                        <Download size={14} className="text-indigo-600 dark:text-indigo-400" />
+                        <Download size={14} className="text-accent-text" />
                         <span>Export to CSV</span>
                       </button>
                       <button
@@ -310,9 +298,9 @@ export const Header: React.FC<HeaderProps> = ({ onOpenAddModal, onNavigateToTab,
                           onOpenCsvModal();
                           setShowExportMenu(false);
                         }}
-                        className="w-full text-left px-4 py-2.5 hover:bg-emerald-50/50 dark:hover:bg-emerald-950/40 flex items-center gap-2.5 text-slate-700 dark:text-slate-200 font-medium transition"
+                        className="w-full text-left px-4 py-3 hover:bg-income-soft flex items-center gap-2.5 text-fg font-medium transition-colors"
                       >
-                        <Upload size={14} className="text-emerald-600 dark:text-emerald-400" />
+                        <Upload size={14} className="text-income-text" />
                         <span>Import Bank Statement (CSV)</span>
                       </button>
                     </div>
@@ -322,9 +310,9 @@ export const Header: React.FC<HeaderProps> = ({ onOpenAddModal, onNavigateToTab,
                           exportJSON();
                           setShowExportMenu(false);
                         }}
-                        className="w-full text-left px-4 py-2.5 hover:bg-slate-50 dark:hover:bg-slate-800/50 flex items-center gap-2.5 text-slate-700 dark:text-slate-200 font-medium transition"
+                        className="w-full text-left px-4 py-3 hover:bg-muted flex items-center gap-2.5 text-fg font-medium transition-colors"
                       >
-                        <Download size={14} className="text-slate-400" />
+                        <Download size={14} className="text-fg-subtle" />
                         <span>Export Full Backup (JSON)</span>
                       </button>
                       <button
@@ -332,9 +320,9 @@ export const Header: React.FC<HeaderProps> = ({ onOpenAddModal, onNavigateToTab,
                           fileInputRef.current?.click();
                           setShowExportMenu(false);
                         }}
-                        className="w-full text-left px-4 py-2.5 hover:bg-slate-50 dark:hover:bg-slate-800/50 flex items-center gap-2.5 text-slate-700 dark:text-slate-200 font-medium transition"
+                        className="w-full text-left px-4 py-3 hover:bg-muted flex items-center gap-2.5 text-fg font-medium transition-colors"
                       >
-                        <Upload size={14} className="text-slate-400" />
+                        <Upload size={14} className="text-fg-subtle" />
                         <span>Restore Backup (JSON)</span>
                       </button>
                     </div>
@@ -353,11 +341,11 @@ export const Header: React.FC<HeaderProps> = ({ onOpenAddModal, onNavigateToTab,
             {/* Quick Add Button */}
             <button
               onClick={onOpenAddModal}
-              className="flex items-center justify-center gap-1.5 w-9 h-9 sm:w-auto sm:h-auto p-2 sm:px-4 sm:py-2 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-bold rounded-xl shadow-md shadow-indigo-500/25 hover:shadow-indigo-500/35 transition-all active:scale-95"
+              className="btn btn-primary hidden lg:inline-flex"
               title="Add Transaction"
             >
               <Plus size={18} strokeWidth={2.5} />
-              <span className="hidden sm:inline text-xs sm:text-sm">Add Transaction</span>
+              <span>Add Transaction</span>
             </button>
           </div>
         </div>

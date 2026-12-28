@@ -12,7 +12,7 @@ export const LEGAL_PATHS: Partial<Record<string, LegalPageId>> = {
 
 const Section: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
   <section className="space-y-2.5">
-    <h2 className="text-base font-bold text-slate-900 dark:text-white">{title}</h2>
+    <h2 className="text-lg font-semibold text-fg">{title}</h2>
     {children}
   </section>
 );
@@ -21,7 +21,7 @@ const List: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <ul className="list-disc pl-5 space-y-1.5">{children}</ul>
 );
 
-const LINK = 'font-semibold text-indigo-600 dark:text-indigo-400 underline';
+const LINK = 'font-semibold text-accent-text underline';
 
 const SupportEmail: React.FC = () => (
   <a href={`mailto:${SUPPORT_EMAIL}`} className={LINK}>
@@ -213,19 +213,19 @@ export const LegalPage: React.FC<{ page: LegalPageId }> = ({ page }) => {
   }, [title]);
 
   return (
-    <div className="min-h-screen bg-[#f8fafc] dark:bg-[#0b0f19] text-slate-600 dark:text-slate-300">
-      <main className="max-w-2xl mx-auto px-5 py-8 sm:py-12 pt-safe">
+    <div className="min-h-screen bg-canvas text-fg-muted pt-safe">
+      <main className="max-w-2xl mx-auto px-5 py-8 sm:py-12">
         <a
           href="/"
-          className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
+          className="inline-flex items-center gap-1.5 min-h-[44px] text-sm font-semibold text-accent-text hover:underline"
         >
           <ArrowLeft size={14} />
           Back to {APP_NAME}
         </a>
-        <h1 className="mt-6 text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">{title}</h1>
-        <p className="mt-1 text-xs text-slate-400 dark:text-slate-500">Effective {LEGAL_EFFECTIVE_DATE}</p>
-        <div className="mt-6 space-y-7 text-sm leading-relaxed">{page === 'privacy' ? <Privacy /> : <Terms />}</div>
-        <LegalLinks className="mt-10 pt-5 border-t border-slate-200 dark:border-slate-800 text-slate-400" />
+        <h1 className="mt-4 text-3xl font-semibold tracking-tight text-fg">{title}</h1>
+        <p className="mt-2 text-sm text-fg-subtle">Effective {LEGAL_EFFECTIVE_DATE}</p>
+        <div className="card mt-6 p-5 sm:p-8 space-y-8 text-base leading-7">{page === 'privacy' ? <Privacy /> : <Terms />}</div>
+        <LegalLinks className="mt-10 pt-5 border-t border-line text-fg-subtle" />
       </main>
     </div>
   );

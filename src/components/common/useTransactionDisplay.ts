@@ -32,7 +32,7 @@ export function useTransactionDisplay(): (tx: Transaction) => TransactionDisplay
           categoryName: 'Transfer',
           accountLabel: `${nameOf(tx.accountId)} → ${nameOf(tx.transferToAccountId)}`,
           amountText: `${effect > 0 ? '+' : effect < 0 ? '-' : ''}${amount}`,
-          amountClass: 'text-slate-500 dark:text-slate-400',
+          amountClass: 'text-transfer-text',
         };
       }
       const category = categoryMap.get(tx.categoryId);
@@ -43,7 +43,7 @@ export function useTransactionDisplay(): (tx: Transaction) => TransactionDisplay
         categoryName: category?.name || 'Uncategorized',
         accountLabel: nameOf(tx.accountId),
         amountText: `${isIncome ? '+' : '-'}${amount}`,
-        amountClass: isIncome ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-900 dark:text-white',
+        amountClass: isIncome ? 'text-income-text' : 'text-fg',
       };
     };
   }, [accounts, categories, filters.accountId, settings.currency, settings.showDecimals]);

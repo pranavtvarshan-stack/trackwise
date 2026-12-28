@@ -14,12 +14,12 @@ type Filter = 'all' | 'attention' | 'duplicates' | 'ignored';
 const PAGE_SIZE = 100;
 
 const STATUS: Record<RowStatus, { label: string; className: string }> = {
-  ready: { label: 'Ready', className: 'text-emerald-700 dark:text-emerald-400' },
-  duplicate: { label: 'Already added', className: 'text-slate-500 dark:text-slate-400' },
-  invalid_date: { label: 'Date not recognised', className: 'text-rose-700 dark:text-rose-400' },
-  invalid_amount: { label: 'Amount not recognised', className: 'text-rose-700 dark:text-rose-400' },
-  needs_type: { label: 'Income or expense?', className: 'text-amber-700 dark:text-amber-400' },
-  blank: { label: 'No date or amount', className: 'text-slate-400' },
+  ready: { label: 'Ready', className: 'text-income-text' },
+  duplicate: { label: 'Already added', className: 'text-fg-muted' },
+  invalid_date: { label: 'Date not recognised', className: 'text-expense-text' },
+  invalid_amount: { label: 'Amount not recognised', className: 'text-expense-text' },
+  needs_type: { label: 'Income or expense?', className: 'text-warn-text' },
+  blank: { label: 'No date or amount', className: 'text-fg-subtle' },
 };
 
 export const CsvPreviewTable: React.FC<CsvPreviewTableProps> = ({ rows, onChange }) => {
@@ -56,10 +56,10 @@ export const CsvPreviewTable: React.FC<CsvPreviewTableProps> = ({ rows, onChange
                 setFilter(t.id);
                 setLimit(PAGE_SIZE);
               }}
-              className={`px-3 py-1 rounded-xl text-xs font-bold whitespace-nowrap ${
+              className={`px-3 min-h-[36px] rounded-xl text-xs font-semibold whitespace-nowrap ${
                 filter === t.id
-                  ? 'bg-slate-900 dark:bg-indigo-600 text-white'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                  ? 'bg-accent text-white'
+                  : 'bg-muted text-fg-muted'
               }`}
             >
               {t.label} ({groups[t.id].length})
@@ -67,9 +67,9 @@ export const CsvPreviewTable: React.FC<CsvPreviewTableProps> = ({ rows, onChange
           ))}
       </div>
 
-      <div className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-x-auto">
+      <div className="border border-line rounded-xl overflow-x-auto">
         <table className="w-full text-left text-xs">
-          <thead className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-semibold">
+          <thead className="bg-muted text-fg-muted font-semibold">
             <tr>
               <th className="p-2.5">Import</th>
               <th className="p-2.5">Date</th>
@@ -79,14 +79,14 @@ export const CsvPreviewTable: React.FC<CsvPreviewTableProps> = ({ rows, onChange
               <th className="p-2.5">Status</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+          <tbody className="divide-y divide-line">
             {visible.slice(0, limit).map((row) => {
               const isSkipped = !row.selected && !row.unresolved;
               const canInclude = row.status !== 'invalid_amount' && row.status !== 'blank';
               return (
                 <tr
                   key={row.index}
-                  className={row.unresolved ? 'bg-rose-50/60 dark:bg-rose-950/30' : isSkipped ? 'opacity-60' : ''}
+                  className={row.unresolved ? 'bg-expense-soft' : isSkipped ? 'opacity-60' : ''}
                 >
                   <td className="p-2.5">
                     <input
@@ -101,12 +101,12 @@ export const CsvPreviewTable: React.FC<CsvPreviewTableProps> = ({ rows, onChange
                   <td className="p-2.5 whitespace-nowrap">
                     {row.status === 'invalid_date' ? (
                       <span className="flex flex-col gap-1">
-                        <span className="text-rose-700 dark:text-rose-400 font-semibold">{row.rawDate || '(empty)'}</span>
+                        <span className="text-expense-text font-semibold">{row.rawDate || '(empty)'}</span>
                         <input
                           type="date"
                           aria-label={`Correct date for ${row.title}`}
                           onChange={(e) => onChange(row.index, { date: e.target.value })}
-                          className="p-1 bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-800 rounded-lg text-slate-800 dark:text-white"
+                          className="p-1 bg-surface border border-expense-line rounded-lg text-fg"
                         />
                       </span>
                     ) : (
@@ -114,10 +114,10 @@ export const CsvPreviewTable: React.FC<CsvPreviewTableProps> = ({ rows, onChange
                     )}
                   </td>
                   <td className="p-2.5 min-w-[160px] max-w-[280px]">
-                    <span className="block font-semibold text-slate-800 dark:text-slate-200 truncate" title={row.title}>
+                    <span className="block font-semibold text-fg truncate" title={row.title}>
                       {row.title}
                     </span>
-                    {row.reference && <span className="block text-[10px] text-slate-400 truncate">Ref: {row.reference}</span>}
+                    {row.reference && <span className="block text-xs text-fg-subtle truncate">Ref: {row.reference}</span>}
                   </td>
                   <td className="p-2.5">
                     <select
@@ -125,12 +125,12 @@ export const CsvPreviewTable: React.FC<CsvPreviewTableProps> = ({ rows, onChange
                       value={row.type ?? ''}
                       disabled={row.status === 'blank' || row.status === 'invalid_amount'}
                       onChange={(e) => onChange(row.index, { type: e.target.value as EntryType })}
-                      className={`p-1 rounded-lg border bg-white dark:bg-slate-900 font-semibold ${
+                      className={`min-h-[36px] px-1.5 rounded-lg border bg-surface font-semibold ${
                         row.type === null
-                          ? 'border-amber-400 text-amber-700 dark:text-amber-400'
+                          ? 'border-warn text-warn-text'
                           : row.type === 'income'
-                          ? 'border-slate-200 dark:border-slate-700 text-emerald-700 dark:text-emerald-400'
-                          : 'border-slate-200 dark:border-slate-700 text-rose-700 dark:text-rose-400'
+                          ? 'border-line text-income-text'
+                          : 'border-line text-expense-text'
                       }`}
                     >
                       <option value="" disabled>Choose</option>
@@ -138,7 +138,7 @@ export const CsvPreviewTable: React.FC<CsvPreviewTableProps> = ({ rows, onChange
                       <option value="income">Income</option>
                     </select>
                   </td>
-                  <td className="p-2.5 text-right font-bold text-slate-900 dark:text-white whitespace-nowrap">
+                  <td className="p-2.5 text-right font-semibold text-fg whitespace-nowrap">
                     {row.amount === null ? row.rawAmount || '(empty)' : formatCurrency(row.amount, settings.currency)}
                   </td>
                   <td className={`p-2.5 font-semibold whitespace-nowrap ${STATUS[row.status].className}`}>
@@ -150,7 +150,7 @@ export const CsvPreviewTable: React.FC<CsvPreviewTableProps> = ({ rows, onChange
             })}
             {visible.length === 0 && (
               <tr>
-                <td colSpan={6} className="p-6 text-center text-slate-400">No rows here</td>
+                <td colSpan={6} className="p-6 text-center text-fg-subtle">No rows here</td>
               </tr>
             )}
           </tbody>
@@ -160,7 +160,7 @@ export const CsvPreviewTable: React.FC<CsvPreviewTableProps> = ({ rows, onChange
         <button
           type="button"
           onClick={() => setLimit(limit + PAGE_SIZE)}
-          className="mt-2 text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
+          className="mt-2 text-xs font-semibold text-accent-text hover:underline"
         >
           Show {Math.min(PAGE_SIZE, visible.length - limit)} more of {visible.length - limit}
         </button>

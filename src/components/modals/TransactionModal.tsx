@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, Upload, Trash2, Plus, Tag as TagIcon } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
+import { optionDot } from '../common/optionDot';
 import { PaymentMethod, Transaction, TransactionType } from '../../types';
 import { AccountSelect } from '../common/AccountSelect';
 import { MethodAccountFields } from '../common/MethodAccountFields';
@@ -199,42 +200,49 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in">
-      <div className="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-2xl shadow-2xl max-w-lg w-full max-h-[92dvh] sm:max-h-[88vh] flex flex-col overflow-hidden border border-slate-100 dark:border-slate-800 pb-safe sm:pb-0">
+    <div className="!m-0 fixed inset-0 z-50 flex items-end sm:items-stretch justify-end bg-black/50 animate-scrim">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="tx-modal-title"
+        className="animate-panel w-full sm:max-w-lg max-h-[92dvh] sm:max-h-none flex flex-col overflow-hidden bg-surface rounded-t-3xl sm:rounded-none sm:border-l border-line shadow-overlay"
+      >
         {/* Header */}
-        <div className="flex items-center justify-between px-5 sm:px-6 py-3.5 sm:py-4 border-b border-slate-100 dark:border-slate-800">
-          <h2 className="text-lg sm:text-xl font-bold text-slate-800 dark:text-white">
+        <div className="flex items-center justify-between px-5 sm:px-6 py-3.5 sm:py-4 border-b border-line">
+          <h2 id="tx-modal-title" className="text-lg font-semibold text-fg">
             {transactionToEdit ? 'Edit Transaction' : 'Add New Transaction'}
           </h2>
           <button
             onClick={onClose}
-            className="p-1.5 sm:p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+            aria-label="Close"
+            className="icon-btn"
           >
             <X size={19} />
           </button>
         </div>
 
-        {/* Scrollable Form Body */}
-        <form onSubmit={handleSubmit} className="p-4 sm:p-6 overflow-y-auto space-y-4 sm:space-y-5 flex-1">
+        {/* The fields scroll. The buttons below stay in view. */}
+        <form onSubmit={handleSubmit} className="flex-1 min-h-0 flex flex-col">
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-5">
           {error && (
-            <div className="p-3 text-sm text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/60 rounded-xl">
+            <div role="alert" className="p-3 text-sm text-expense-text bg-expense-soft border border-expense-line rounded-xl">
               {error}
             </div>
           )}
 
           {/* Type Toggle: Expense / Income / Transfer */}
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
               Transaction Type
             </label>
-            <div className="grid grid-cols-3 gap-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
+            <div className="grid grid-cols-3 gap-2 p-1 bg-muted rounded-xl">
               <button
                 type="button"
                 onClick={() => chooseType('expense')}
-                className={`py-2 text-sm font-semibold rounded-lg transition-all ${
+                className={`py-2 text-sm font-semibold rounded-lg transition-colors ${
                   type === 'expense'
-                    ? 'bg-rose-500 text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    ? 'bg-expense text-white'
+                    : 'text-fg-muted hover:text-fg'
                 }`}
               >
                 Expense (-)
@@ -242,10 +250,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               <button
                 type="button"
                 onClick={() => chooseType('income')}
-                className={`py-2 text-sm font-semibold rounded-lg transition-all ${
+                className={`py-2 text-sm font-semibold rounded-lg transition-colors ${
                   type === 'income'
-                    ? 'bg-emerald-500 text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    ? 'bg-income text-white'
+                    : 'text-fg-muted hover:text-fg'
                 }`}
               >
                 Income (+)
@@ -253,10 +261,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               <button
                 type="button"
                 onClick={() => chooseType('transfer')}
-                className={`py-2 text-sm font-semibold rounded-lg transition-all ${
+                className={`py-2 text-sm font-semibold rounded-lg transition-colors ${
                   type === 'transfer'
-                    ? 'bg-indigo-500 text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    ? 'bg-accent text-white'
+                    : 'text-fg-muted hover:text-fg'
                 }`}
               >
                 Transfer
@@ -267,11 +275,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           {/* Amount & Title */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+              <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
                 Amount ({settings.currency.symbol}) *
               </label>
               <div className="relative">
-                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500 font-bold">
+                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-fg-subtle font-semibold">
                   {settings.currency.symbol}
                 </span>
                 <input
@@ -283,21 +291,21 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     setAmount(e.target.value);
                     setError('');
                   }}
-                  className="w-full pl-9 pr-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 text-slate-800 dark:text-white font-semibold text-lg outline-none transition"
+                  className="w-full min-h-[44px] pl-9 pr-4 py-2 bg-surface border border-line-strong rounded-xl text-fg text-lg font-semibold outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
                   required
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+              <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
                 Date *
               </label>
               <input
                 type="date"
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
-                className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 text-slate-800 dark:text-white text-sm outline-none transition font-medium"
+                className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
                 required
               />
             </div>
@@ -305,7 +313,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
           {/* Title / Description */}
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
               {type === 'transfer' ? 'Title (Optional)' : 'Title / Payee *'}
             </label>
             <input
@@ -316,7 +324,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 setTitle(e.target.value);
                 setError('');
               }}
-              className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 text-slate-800 dark:text-white text-sm outline-none transition font-medium"
+              className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
               required={type !== 'transfer'}
             />
           </div>
@@ -324,16 +332,16 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           {/* Category Dropdown */}
           {type !== 'transfer' && (
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+              <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
                 Category *
               </label>
               <select
                 value={categoryId}
                 onChange={(e) => setCategoryId(e.target.value)}
-                className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 text-slate-800 dark:text-white text-sm outline-none transition font-medium cursor-pointer"
+                className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
               >
                 {availableCategories.map((cat) => (
-                  <option key={cat.id} value={cat.id}>
+                  <option key={cat.id} value={cat.id} style={optionDot(cat.color)}>
                     {cat.name}
                   </option>
                 ))}
@@ -362,7 +370,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   />
                 </div>
               </div>
-              <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+              <p className="mt-1.5 text-xs text-fg-muted">
                 Moves money between your own accounts. It does not count as income or an expense.
               </p>
             </div>
@@ -378,21 +386,22 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
           {/* Tags */}
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
               Tags
             </label>
             <div className="flex flex-wrap gap-1.5 mb-2">
               {tags.map((tag) => (
                 <span
                   key={tag}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-medium rounded-full"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 bg-muted text-fg text-xs font-medium rounded-full"
                 >
-                  <TagIcon size={12} className="text-slate-400 dark:text-slate-500" />
+                  <TagIcon size={12} className="text-fg-subtle" />
                   {tag}
                   <button
                     type="button"
                     onClick={() => handleRemoveTag(tag)}
-                    className="hover:text-rose-500 ml-0.5"
+                    aria-label={`Remove tag ${tag}`}
+                    className="hover:text-expense-text px-1.5 -mr-1.5"
                   >
                     ×
                   </button>
@@ -411,12 +420,12 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     handleAddTag();
                   }
                 }}
-                className="flex-1 px-3.5 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl text-xs outline-none focus:border-indigo-500"
+                className="flex-1 min-w-0 min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
               />
               <button
                 type="button"
                 onClick={handleAddTag}
-                className="px-3 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-medium rounded-xl transition"
+                className="btn btn-secondary min-h-[44px]"
               >
                 Add
               </button>
@@ -425,7 +434,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
           {/* Notes */}
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
               Notes (Optional)
             </label>
             <textarea
@@ -433,17 +442,17 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               placeholder="Add details, receipt items, or comments..."
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              className="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 text-slate-800 dark:text-white text-xs outline-none transition"
+              className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
             />
           </div>
 
           {/* Receipt Attachment */}
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
               Receipt / Bill Image (Optional)
             </label>
             {receiptUrl ? (
-              <div className="relative inline-block border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden p-1 bg-slate-50 dark:bg-slate-800 group">
+              <div className="relative inline-block border border-line rounded-xl overflow-hidden p-1 bg-muted group">
                 <img
                   src={receiptUrl}
                   alt="Receipt Preview"
@@ -452,16 +461,16 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setReceiptUrl(undefined)}
-                  className="absolute top-2 right-2 p-1.5 bg-rose-600 text-white rounded-lg opacity-90 hover:opacity-100 shadow transition"
+                  className="absolute top-2 right-2 p-1.5 bg-expense text-white rounded-lg opacity-90 hover:opacity-100 shadow transition-colors"
                   title="Remove receipt"
                 >
                   <Trash2 size={14} />
                 </button>
               </div>
             ) : (
-              <label className="flex flex-col items-center justify-center p-4 border-2 border-dashed border-slate-200 dark:border-slate-700 rounded-xl hover:border-indigo-400 cursor-pointer bg-slate-50/50 dark:bg-slate-800/40 hover:bg-indigo-50/20 dark:hover:bg-indigo-950/20 transition">
-                <Upload size={20} className="text-slate-400 dark:text-slate-500 mb-1" />
-                <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">Click to upload receipt photo (Max 2MB)</span>
+              <label className="flex flex-col items-center justify-center p-4 border-2 border-dashed border-line rounded-xl hover:border-accent cursor-pointer bg-muted hover:bg-accent-soft transition-colors">
+                <Upload size={20} className="text-fg-subtle mb-1" />
+                <span className="text-xs text-fg-muted font-medium">Click to upload receipt photo (Max 2MB)</span>
                 <input
                   type="file"
                   accept="image/*"
@@ -472,21 +481,24 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             )}
           </div>
 
-          {/* Footer Submit Buttons */}
-          <div className="pt-2 flex items-center justify-end gap-3 border-t border-slate-100 dark:border-slate-800">
+          </div>
+
+          <div className="border-t border-line pb-safe">
+          <div className="px-4 sm:px-6 py-3 flex items-center justify-end gap-3">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2.5 text-sm font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition"
+              className="btn text-fg-muted hover:text-fg hover:bg-muted"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="px-6 py-2.5 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-md shadow-indigo-200 dark:shadow-none hover:shadow-lg transition"
+              className="btn btn-primary"
             >
               {transactionToEdit ? 'Save Changes' : 'Add Transaction'}
             </button>
+          </div>
           </div>
         </form>
       </div>
