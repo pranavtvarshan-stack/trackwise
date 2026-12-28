@@ -12,6 +12,15 @@ export const ADJUSTMENT_CATEGORY: Category = {
   type: 'both',
 };
 
+/** What the bank itself charges on a card. */
+export const CARD_FEES_CATEGORY: Category = {
+  id: 'cat_card_fees',
+  name: 'Interest & Fees',
+  icon: 'CreditCard',
+  color: '#b45309',
+  type: 'expense',
+};
+
 /** What has to be added so the tracked balance matches the real one. Null when it already does. */
 export function balanceAdjustment(tracked: number, actual: number): { type: EntryType; amount: number } | null {
   const difference = roundMoney(actual - tracked);

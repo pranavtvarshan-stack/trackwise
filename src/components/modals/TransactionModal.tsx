@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { DateField } from '../common/DateField';
 import { X, Upload, Trash2, Plus, Tag as TagIcon } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
 import { optionDot } from '../common/optionDot';
@@ -12,14 +13,15 @@ import {
   isUsableAccount,
   methodFitsAccount,
 } from '../../utils/accounts';
-import { LABEL_CLASS } from '../common/formStyles';
+import { FIELD_CLASS, LABEL_CLASS } from '../common/formStyles';
+import { FundsGate } from '../common/FundsGate';
 import { format } from 'date-fns';
-import { normalizePaymentMethod, roundMoney } from '../../utils/formatters';
-import { settlements, validSplits } from '../../utils/shares';
+import { formatCurrency, normalizePaymentMethod, roundMoney } from '../../utils/formatters';
+import { ownAmount, settlements, validSplits } from '../../utils/shares';
 import { OwedFields, OwedRow, rowTotal, SplitFields, SplitRow } from './ShareFields';
 import { QuickEntry } from '../../utils/quickEntryParser';
 import { QuickEntryBox } from './QuickEntryBox';
-import { TransactionDraft } from '../../utils/duplicate';
+import { NewTransaction, TransactionDraft } from '../../utils/duplicate';
 
 interface TransactionModalProps {
   isOpen: boolean;
@@ -40,7 +42,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   draft,
   startWithQuickEntry = false,
 }) => {
-  const { categories, accounts, transactions, defaultAccount, filters, addTransaction, updateTransaction, settings } = useExpense();
+  const { categories, accounts, goals, goalFunds, transactions, defaultAccount, filters, addTransaction, updateTransaction, settings } = useExpense();
 
   const [type, setType] = useState<TransactionType>('expense');
   const [title, setTitle] = useState('');
@@ -54,6 +56,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const [isSplit, setIsSplit] = useState(false);
   const [splitRows, setSplitRows] = useState<SplitRow[]>([]);
   const [owedRows, setOwedRows] = useState<OwedRow[]>([]);
+  const [goalId, setGoalId] = useState('');
+  const [goalOut, setGoalOut] = useState(false);
+  const [loan, setLoan] = useState('');
+  /** Checked against the balances before it is saved. */
+  const [pending, setPending] = useState<NewTransaction | null>(null);
   const [notes, setNotes] = useState('');
   const [receiptUrl, setReceiptUrl] = useState<string | undefined>(undefined);
   const [tags, setTags] = useState<string[]>([]);
@@ -77,7 +84,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   // A transfer can leave any account, so a pair that was fine there may not fit an expense
   const chooseType = (next: TransactionType) => {
     setType(next);
-    if (next !== type) setIsSplit(false);
+    if (next !== type) {
+      setIsSplit(false);
+      setGoalId('');
+      setLoan('');
+    }
     setError('');
     if (next !== 'transfer') setPaymentMethod(alignPaymentMethod(paymentMethod, accountType(accountId)));
   };
@@ -107,6 +118,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   // Fill the form only when it opens. A background sync must not reset what is being typed.
   useEffect(() => {
     if (!isOpen) return;
+    setPending(null);
     setError('');
     setTagInput('');
     setWasCorrected(false);
@@ -133,6 +145,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     setIsSplit(Boolean(parts));
     setSplitRows((parts ?? []).map((s) => ({ categoryId: s.categoryId, amount: String(s.amount) })));
     setOwedRows((source.owed ?? []).map((s) => ({ ...s, amount: String(s.amount) })));
+    setGoalId(source.goalId ?? '');
+    setGoalOut(Boolean(source.goalOut));
+    setLoan(source.loan ?? '');
     setNotes(source.notes ?? '');
     setReceiptUrl(source.receiptUrl);
     setTags(source.tags ?? []);
@@ -151,6 +166,13 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
   if (!isOpen) return null;
 
+  const goal = goals.find((g) => g.id === goalId);
+  // Moving a goal's money may stay within one account, which only sets it apart
+  const isGoalTransfer = type === 'transfer' && Boolean(goal);
+  const ownPayment = transactionToEdit?.type === 'expense' && transactionToEdit.goalId === goalId ? ownAmount(transactionToEdit) : 0;
+  const inGoal = goal ? roundMoney((goalFunds.get(goal.id)?.saved ?? 0) + ownPayment) : 0;
+  const payingGoals = goals.filter((g) => g.id === goalId || (goalFunds.get(g.id)?.saved ?? 0) > 0);
+
   const fillFrom = (entry: QuickEntry) => {
     setError('');
     setWasCorrected(false);
@@ -163,6 +185,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     setTransferToAccountId(entry.transferToAccountId ?? '');
     setCategoryId(entry.categoryId ?? '');
     setIsSplit(false);
+    setGoalId('');
+    setLoan('');
   };
 
   const handleAddTag = () => {
@@ -208,7 +232,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setError(isTransfer ? 'Please choose the account the money leaves.' : 'Please choose an account.');
       return;
     }
-    if (isTransfer && (!transferToAccountId || transferToAccountId === accountId)) {
+    if (isTransfer && (!transferToAccountId || (transferToAccountId === accountId && !isGoalTransfer))) {
       setError('Please choose a different account for the money to go to.');
       return;
     }
@@ -246,7 +270,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       return;
     }
 
-    const values = {
+    const values: NewTransaction = {
       title: title.trim() || 'Transfer',
       amount: numAmount,
       type,
@@ -261,10 +285,23 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       notes: notes.trim(),
       receiptUrl,
       tags,
+      loan: (!isTransfer && loan.trim()) || undefined,
+      goalId: goal && type !== 'income' ? goal.id : undefined,
+      goalOut: (isGoalTransfer && goalOut) || undefined,
     };
+    setPending(values);
+  };
+
+  /** How the ledger looks once this is saved. */
+  const applied = (values: NewTransaction, txs: Transaction[]): Transaction[] =>
+    transactionToEdit
+      ? txs.map((t) => (t.id === transactionToEdit.id ? { ...t, ...values } : t))
+      : [{ ...values, id: 'new', createdAt: '' }, ...txs];
+
+  const commit = (values: NewTransaction) => {
+    setPending(null);
     if (transactionToEdit) updateTransaction(transactionToEdit.id, values);
     else addTransaction(values);
-
     onClose();
   };
 
@@ -374,13 +411,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
                 Date *
               </label>
-              <input
-                type="date"
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
-                required
-              />
+              <DateField label="Date" value={date} onChange={setDate} />
             </div>
           </div>
 
@@ -479,17 +510,21 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   <label htmlFor="tx-to" className={LABEL_CLASS}>To account *</label>
                   <AccountSelect
                     id="tx-to"
-                    value={transferToAccountId === accountId ? '' : transferToAccountId}
+                    value={transferToAccountId === accountId && !isGoalTransfer ? '' : transferToAccountId}
                     onChange={(id) => {
                       setTransferToAccountId(id);
                       setError('');
                     }}
-                    excludeId={accountId}
+                    excludeId={isGoalTransfer ? undefined : accountId}
                   />
                 </div>
               </div>
               <p className="mt-1.5 text-xs text-fg-muted">
-                Moves money between your own accounts. It does not count as income or an expense.
+                {isGoalTransfer
+                  ? goalOut
+                    ? `Takes this money out of your goal "${goal!.name}".`
+                    : `Saves this money for your goal "${goal!.name}". Within one account, it only sets the money apart.`
+                  : 'Moves money between your own accounts. It does not count as income or an expense.'}
               </p>
             </div>
           ) : (
@@ -500,6 +535,44 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               onChange={choosePair}
               wasCorrected={wasCorrected}
             />
+          )}
+
+          {(type === 'income' || (type === 'expense' && loan)) && (
+            <div>
+              <label htmlFor="tx-loan" className={LABEL_CLASS}>{type === 'income' ? 'Borrowed from (optional)' : 'Repaid to'}</label>
+              <input
+                id="tx-loan"
+                maxLength={60}
+                value={loan}
+                onChange={(e) => setLoan(e.target.value)}
+                placeholder="Only if you have to give it back"
+                autoComplete="off"
+                className={FIELD_CLASS}
+              />
+              {loan.trim() && (
+                <p className="mt-1.5 text-xs text-fg-muted">
+                  {type === 'income' ? `Not counted as income. The app shows that you owe ${loan.trim()}.` : 'Not counted as spending.'}
+                </p>
+              )}
+            </div>
+          )}
+
+          {type === 'expense' && payingGoals.length > 0 && (
+            <div>
+              <label htmlFor="tx-goal" className={LABEL_CLASS}>Pay from goal (optional)</label>
+              <select id="tx-goal" value={goalId} onChange={(e) => setGoalId(e.target.value)} className={FIELD_CLASS}>
+                <option value="">No, use regular money</option>
+                {payingGoals.map((g) => (
+                  <option key={g.id} value={g.id}>{g.name}</option>
+                ))}
+              </select>
+              {goal && (
+                <p className="mt-1.5 text-xs text-fg-muted">
+                  {formatCurrency(inGoal, settings.currency, settings.showDecimals)} is saved for {goal.name}.
+                  {(parseFloat(amount) || 0) - rowTotal(owedRows) > inGoal && ' The rest comes from your regular money.'}
+                </p>
+              )}
+            </div>
           )}
 
           {/* Tags */}
@@ -620,6 +693,27 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           </div>
         </form>
       </div>
+      {pending && (
+        <FundsGate
+          change={(txs) => applied(pending, txs)}
+          date={pending.date}
+          onReady={() => commit(pending)}
+          onClose={() => setPending(null)}
+          onChangeAccount={() => {
+            setPending(null);
+            document.getElementById(type === 'transfer' ? 'tx-from' : 'tx-account')?.focus();
+          }}
+          card={
+            pending.type === 'expense' && !pending.loan
+              ? {
+                  amount: pending.amount,
+                  onChoose: (id) =>
+                    setPending({ ...pending, accountId: id, paymentMethod: alignPaymentMethod(pending.paymentMethod, accountType(id)) }),
+                }
+              : undefined
+          }
+        />
+      )}
     </div>
   );
 };

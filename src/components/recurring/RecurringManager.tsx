@@ -8,21 +8,33 @@ import {
   CalendarPlus,
   Edit3, 
   Trash2, 
+  Pause,
+  Play,
   SkipForward,
   Zap
 } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
 import { RecurringTransaction } from '../../types';
-import { canLog, dueDates, monthlyAmount } from '../../utils/recurring';
+import { canLog, currentSkip, dueDates, isRestarting, logCycles, monthlyAmount, resumeChanges, skipChanges } from '../../utils/recurring';
 import { buildBillsCalendar, calendarBills } from '../../utils/ics';
-import { formatCurrency, formatCurrencyExact, formatDateDisplay } from '../../utils/formatters';
+import { formatCurrency, formatCurrencyExact, formatDate, formatDateDisplay } from '../../utils/formatters';
 import { CategoryIcon } from '../common/CategoryIcon';
 import { EmptyState } from '../common/EmptyState';
+import { BillAlerts } from '../common/BillAlerts';
+import { FundsGate } from '../common/FundsGate';
+import { CardBillAlerts } from '../common/CardBillAlerts';
+import { TransactionDraft } from '../../utils/duplicate';
+import { SkipDialog } from './SkipDialog';
 import { CatchUpDialog } from './CatchUpDialog';
 import { RecurringModal } from '../modals/RecurringModal';
 import { differenceInCalendarDays, parseISO, format } from 'date-fns';
 
-export const RecurringManager: React.FC = () => {
+interface RecurringManagerProps {
+  /** Opens the form for a new transaction with these values filled in. */
+  onOpenDraft: (draft: TransactionDraft) => void;
+}
+
+export const RecurringManager: React.FC<RecurringManagerProps> = ({ onOpenDraft }) => {
   const { 
     recurring, 
     categories, 
@@ -30,13 +42,15 @@ export const RecurringManager: React.FC = () => {
     settings, 
     updateRecurring, 
     deleteRecurring, 
-    logRecurring,
-    skipRecurring
+    logRecurring
   } = useExpense();
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [recurringToEdit, setRecurringToEdit] = useState<RecurringTransaction | null>(null);
   const [catchUp, setCatchUp] = useState<{ item: RecurringTransaction; dates: string[] }[] | null>(null);
+  const [skipping, setSkipping] = useState<RecurringTransaction | null>(null);
+  /** Checked against the balances before anything is logged. */
+  const [logging, setLogging] = useState<{ items: { item: RecurringTransaction }[]; mode: 'one' | 'all' } | null>(null);
   const [processMessage, setProcessMessage] = useState<string | null>(null);
 
   const messageTimer = useRef<number>();
@@ -66,9 +80,16 @@ export const RecurringManager: React.FC = () => {
 
   const paidLabel = (item: RecurringTransaction) => (item.type === 'income' ? 'Mark Received' : 'Mark Paid');
 
+  const restarting = recurring.filter((r) => isRestarting(r, todayStr));
+
   const log = (items: { item: RecurringTransaction }[], mode: 'one' | 'all') => {
-    const count = logRecurring(items.map((i) => i.item.id), mode);
     setCatchUp(null);
+    setLogging({ items, mode });
+  };
+
+  const commitLog = (items: { item: RecurringTransaction }[], mode: 'one' | 'all') => {
+    setLogging(null);
+    const count = logRecurring(items.map((i) => i.item.id), mode);
     announce(
       count > 0
         ? `Logged ${count} transaction${count === 1 ? '' : 's'}${items.length === 1 ? ` for ${items[0].item.title}` : ''}.`
@@ -76,9 +97,27 @@ export const RecurringManager: React.FC = () => {
     );
   };
 
-  const skip = (item: RecurringTransaction) => {
-    skipRecurring(item.id);
-    announce(`Skipped ${item.title} for ${formatDateDisplay(item.nextDueDate)}. Nothing was logged.`);
+  const skip = (item: RecurringTransaction, cycles: number) => {
+    const changes = skipChanges(item, cycles);
+    updateRecurring(item.id, changes);
+    setSkipping(null);
+    announce(`Skipped ${cycles} cycle${cycles === 1 ? '' : 's'} of ${item.title}. Next due ${formatDate(changes.nextDueDate)}.`);
+  };
+
+  const undoSkip = (item: RecurringTransaction) => {
+    updateRecurring(item.id, { nextDueDate: item.skip!.from, skip: undefined });
+    announce(`${item.title} is due on ${formatDate(item.skip!.from)} again.`);
+  };
+
+  const pause = (item: RecurringTransaction) => {
+    updateRecurring(item.id, { active: false });
+    announce(`Paused ${item.title}. It stays paused until you resume it.`);
+  };
+
+  const resume = (item: RecurringTransaction) => {
+    const changes = resumeChanges(item, todayStr);
+    updateRecurring(item.id, changes);
+    announce(`${item.title} starts again. Next due ${formatDate(changes.nextDueDate)}.`);
   };
 
   const exportCalendar = () => {
@@ -104,10 +143,6 @@ export const RecurringManager: React.FC = () => {
   const handleProcessDue = () => {
     if (dueItems.some((d) => d.dates.length > 1)) setCatchUp(dueItems);
     else log(dueItems, 'one');
-  };
-
-  const handleToggleActive = (id: string, currentStatus: boolean) => {
-    updateRecurring(id, { active: !currentStatus });
   };
 
   const handleDelete = (id: string, title: string) => {
@@ -175,6 +210,35 @@ export const RecurringManager: React.FC = () => {
         </div>
       )}
 
+      {restarting.length > 0 && (
+        <section aria-label="Starting again soon" className="card p-5 space-y-3">
+          <h3 className="text-base font-semibold text-fg">Starting again soon</h3>
+          <ul className="space-y-2">
+            {restarting.map((item) => (
+              <li key={item.id} className="p-3.5 rounded-xl bg-accent-soft border border-accent-line flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <p className="text-sm font-semibold text-accent-text">
+                  {item.title} starts again {item.nextDueDate === todayStr ? 'today' : `on ${formatDate(item.nextDueDate)}`}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" onClick={() => updateRecurring(item.id, { skip: undefined })} aria-label={`Keep ${item.title}`} className="btn btn-primary">
+                    Keep
+                  </button>
+                  <button type="button" onClick={() => setSkipping(item)} aria-label={`Skip more of ${item.title}`} className="btn btn-secondary">
+                    Skip more
+                  </button>
+                  <button type="button" onClick={() => pause(item)} aria-label={`Pause ${item.title} instead`} className="btn btn-secondary">
+                    Pause
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <CardBillAlerts onOpenDraft={onOpenDraft} />
+      <BillAlerts onOpenDraft={onOpenDraft} />
+
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-tile-peach p-5 rounded-3xl">
@@ -228,7 +292,7 @@ export const RecurringManager: React.FC = () => {
                 {dueItems.length} recurring item{dueItems.length === 1 ? ' is' : 's are'} due
               </h4>
               <p className="text-xs text-warn-text">
-                Log them all at once, or use Mark Paid and Skip on each card.
+                Log them all at once, or use the buttons on each card.
               </p>
             </div>
           </div>
@@ -275,6 +339,24 @@ export const RecurringManager: React.FC = () => {
                 Due in {diffDays} day{diffDays !== 1 ? 's' : ''} ({formatDateDisplay(item.nextDueDate)})
               </span>
             );
+
+            const skipped = currentSkip(item);
+            const isSkipped = item.active && skipped !== null && diffDays > 0;
+            if (isSkipped) {
+              dueBadge = (
+                <span className="text-xs text-fg-muted font-medium">
+                  Skipped {skipped.cycles} cycle{skipped.cycles === 1 ? '' : 's'}, back on {formatDate(item.nextDueDate)}{' '}
+                  <button
+                    type="button"
+                    onClick={() => undoSkip(item)}
+                    aria-label={`Undo skipping ${item.title}`}
+                    className="min-h-[28px] px-1 font-semibold text-accent-text hover:underline"
+                  >
+                    Undo
+                  </button>
+                </span>
+              );
+            }
 
             if (!item.active) {
               dueBadge = <span className="text-xs text-fg-muted font-medium">Paused</span>;
@@ -343,18 +425,6 @@ export const RecurringManager: React.FC = () => {
                   </div>
 
                   <div className="flex items-center gap-1 ml-auto">
-                    {/* Active toggle */}
-                    <button
-                      onClick={() => handleToggleActive(item.id, item.active)}
-                      className={`text-xs px-3 min-h-[36px] rounded-lg font-semibold transition-colors ${
-                        item.active
-                          ? 'bg-income-soft text-income-text hover:bg-income-soft'
-                          : 'bg-muted text-fg-muted hover:bg-strong'
-                      }`}
-                    >
-                      {item.active ? 'Active' : 'Paused'}
-                    </button>
-
                     <button
                       onClick={() => handleEdit(item)}
                       className="icon-btn hover:text-accent-text"
@@ -372,27 +442,46 @@ export const RecurringManager: React.FC = () => {
                   </div>
                 </div>
 
+                {!item.active && (
+                  <button
+                    onClick={() => resume(item)}
+                    aria-label={`Resume ${item.title}`}
+                    className="btn btn-primary w-full mt-3"
+                  >
+                    <Play size={15} aria-hidden="true" />
+                    Resume
+                  </button>
+                )}
+
                 {item.active && (
-                  <div className="mt-3 grid grid-cols-2 gap-2">
+                  <div className="mt-3 grid grid-cols-2 sm:grid-cols-[1fr_auto_auto] gap-2">
                     <button
                       onClick={() => (dates.length > 1 ? setCatchUp([{ item, dates }]) : log([{ item }], 'one'))}
                       disabled={!canLog(item)}
                       aria-label={`${paidLabel(item)}: ${item.title}`}
-                      className={`btn px-2 sm:px-4 ${dates.length > 0 ? 'btn-primary' : 'btn-secondary'}`}
+                      className={`btn px-2 sm:px-4 max-sm:col-span-2 ${dates.length > 0 ? 'btn-primary' : 'btn-secondary'}`}
                     >
                       <Check size={15} aria-hidden="true" className="max-[359px]:hidden" />
                       {paidLabel(item)}
                     </button>
                     <button
-                      onClick={() => skip(item)}
-                      aria-label={`Skip this cycle: ${item.title}`}
+                      onClick={() => pause(item)}
+                      aria-label={`Pause ${item.title}`}
                       className="btn btn-secondary px-2 sm:px-4"
                     >
-                      <SkipForward size={15} aria-hidden="true" className="max-[359px]:hidden" />
-                      Skip this cycle
+                      <Pause size={15} aria-hidden="true" />
+                      Pause
+                    </button>
+                    <button
+                      onClick={() => setSkipping(item)}
+                      aria-label={`Skip ${item.title}`}
+                      className="btn btn-secondary px-2 sm:px-4"
+                    >
+                      <SkipForward size={15} aria-hidden="true" />
+                      Skip
                     </button>
                     {!canLog(item) && (
-                      <p className="col-span-2 text-xs font-medium text-warn-text">
+                      <p className="col-span-full text-xs font-medium text-warn-text">
                         Edit this transfer and choose which account the money goes to.
                       </p>
                     )}
@@ -404,6 +493,17 @@ export const RecurringManager: React.FC = () => {
         </div>
       )}
 
+      {skipping && <SkipDialog item={skipping} onSkip={(cycles) => skip(skipping, cycles)} onClose={() => setSkipping(null)} />}
+      {logging && (
+        <FundsGate
+          change={(txs) => [
+            ...logging.items.flatMap(({ item }) => logCycles(item, logging.mode, todayStr, '', () => 'new').transactions),
+            ...txs,
+          ]}
+          onReady={() => commitLog(logging.items, logging.mode)}
+          onClose={() => setLogging(null)}
+        />
+      )}
       {catchUp && <CatchUpDialog items={catchUp} onClose={() => setCatchUp(null)} onChoose={(mode) => log(catchUp, mode)} />}
 
       {/* Modal */}

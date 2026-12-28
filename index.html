@@ -2,10 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="alternate icon" type="image/png" href="/icon-192.png" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-    <link rel="apple-touch-icon-precomposed" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2" />
+    <link rel="alternate icon" type="image/png" href="/icon-192.png?v=2" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2" />
+    <link rel="apple-touch-icon-precomposed" sizes="180x180" href="/apple-touch-icon.png?v=2" />
     <link rel="manifest" href="/manifest.json" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#faf8f3" media="(prefers-color-scheme: light)" />
@@ -60,11 +60,6 @@
         font-family: 'Figtree', system-ui, -apple-system, sans-serif;
       }
 
-      html.dark #splash-screen {
-        background-color: #0b110e;
-        color: #faf8f3;
-      }
-
       #splash-screen.splash-fade-out {
         opacity: 0;
         pointer-events: none;
@@ -114,21 +109,12 @@
         color: #0f4c3a;
       }
 
-      html.dark .splash-badge {
-        background: #22644f;
-        color: #faf8f3;
-      }
-
       .splash-tagline {
         font-size: 0.825rem;
         font-weight: 500;
         color: #c4ddd0;
         margin-bottom: 2.25rem;
         letter-spacing: -0.01em;
-      }
-
-      html.dark .splash-tagline {
-        color: #bac4bb;
       }
 
       .splash-loader-track {
@@ -157,10 +143,6 @@
         color: #c4ddd0;
         letter-spacing: 0.01em;
         z-index: 2;
-      }
-
-      html.dark .splash-footer {
-        color: #9ca89e;
       }
 
       @keyframes splashLoaderAnim {

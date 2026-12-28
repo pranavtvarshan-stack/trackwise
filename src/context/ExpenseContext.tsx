@@ -20,6 +20,7 @@ import {
   bump,
   computeAccountBalances,
   computeTotals,
+  defaultPaymentMethodFor,
   deleteAccountAndReassign,
   filterByAccount,
   getDefaultAccount,
@@ -48,13 +49,14 @@ import {
   format
 } from 'date-fns';
 import { setAmountsHidden, setDateFormat, normalizePaymentMethod, roundMoney } from '../utils/formatters';
-import { ADJUSTMENT_CATEGORY, adjustmentTransaction } from '../utils/reconcile';
+import { ADJUSTMENT_CATEGORY, adjustmentTransaction, CARD_FEES_CATEGORY } from '../utils/reconcile';
 import { isOverall, OVERALL_BUDGET_ID, OVERALL_CATEGORY } from '../utils/budgets';
 import { matchesAmountAndReceipt } from '../utils/filters';
 import { inCategory, paybackId, resolvePaybacks, Settlement, spendByCategory } from '../utils/shares';
-import { logCycles, skipCycles } from '../utils/recurring';
+import { logCycles } from '../utils/recurring';
+import { GoalBalance, goalBalances, goalTransfer, reservedByAccount } from '../utils/goals';
 
-type AccountDetails = Pick<Account, 'name' | 'type' | 'openingBalance' | 'creditLimit' | 'statementDay' | 'dueDay'>;
+type AccountDetails = Pick<Account, 'name' | 'type' | 'openingBalance' | 'creditLimit' | 'statementDay' | 'dueDay' | 'interestRate'>;
 
 type GoalDetails = Pick<SavingsGoal, 'name' | 'targetAmount' | 'currentAmount' | 'targetDate' | 'linkedAccountId'>;
 
@@ -93,6 +95,8 @@ interface ExpenseContextType {
   defaultAccount: Account | undefined;
   accountBalances: Map<string, number>; // all-time balance per account
   totalBalance: number;
+  goalFunds: Map<string, GoalBalance>; // what each goal holds, by goal ID
+  reserved: Map<string, number>; // money set aside for goals, by account ID
   /** Every transaction in the account selected in the filter, for any period. */
   accountTransactions: Transaction[];
 
@@ -124,6 +128,8 @@ interface ExpenseContextType {
   updateAccount: (id: string, data: Partial<AccountDetails & Pick<Account, 'isArchived'>>) => void;
   /** Adds a transaction for the difference between the tracked and the actual balance. */
   reconcileAccount: (id: string, actualBalance: number, date: string) => void;
+  /** Records interest or a fee that the bank charged on a card. */
+  addCardFee: (cardId: string, fee: Pick<Transaction, 'title' | 'amount' | 'date'>) => void;
   setDefaultAccount: (id: string) => void;
   /** Deletes an account after moving everything in it to another one. */
   deleteAccount: (id: string, reassignToId: string) => void;
@@ -153,8 +159,8 @@ interface ExpenseContextType {
   // Actions - Savings goals
   addGoal: (data: GoalDetails) => void;
   updateGoal: (id: string, data: Partial<GoalDetails>) => void;
-  contributeToGoal: (id: string, amount: number) => void;
-  deleteGoal: (id: string) => void;
+  /** The money it holds becomes free to spend. With an account, it is also moved there. */
+  deleteGoal: (id: string, moveToId?: string) => void;
 
   // Actions - Recurring
   addRecurring: (recurring: Omit<RecurringTransaction, 'id'>) => void;
@@ -162,8 +168,6 @@ interface ExpenseContextType {
   deleteRecurring: (id: string) => void;
   /** Logs one cycle of each item, or every overdue one. Returns how many transactions were added. */
   logRecurring: (ids: readonly string[], mode: 'one' | 'all') => number;
-  /** Moves the due date on by one cycle without logging anything. */
-  skipRecurring: (id: string) => void;
 
   // Actions - Settings & Filters
   updateSettings: (data: Partial<UserSettings>) => void;
@@ -420,6 +424,8 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const defaultAccount = useMemo(() => getDefaultAccount(accounts), [accounts]);
   const accountBalances = useMemo(() => computeAccountBalances(accounts, transactions), [accounts, transactions]);
   const totalBalance = useMemo(() => sumBalances(accountBalances), [accountBalances]);
+  const goalFunds = useMemo(() => goalBalances(goals, transactions), [goals, transactions]);
+  const reserved = useMemo(() => reservedByAccount(goalFunds), [goalFunds]);
   const accountTransactions = useMemo(
     () => filterByAccount(transactions, filters.accountId),
     [transactions, filters.accountId]
@@ -681,16 +687,25 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setRawAccounts(prev => revise<Account>(prev, id, data));
   };
 
+  /** Adds one of the app's own categories the first time it is needed. */
+  const ensureCategory = (category: Category) =>
+    setRawCategories(prev => {
+      const existing = prev.find(c => c.id === category.id);
+      if (!existing) return [...prev, { ...category, ...newMeta() }];
+      return existing.isDeleted ? revise(prev, existing.id, { isDeleted: false }) : prev;
+    });
+
   const reconcileAccount = (id: string, actualBalance: number, date: string) => {
     const account = accounts.find(a => a.id === id);
     const tx = account && adjustmentTransaction(account, accountBalances.get(id) ?? 0, actualBalance, date);
     if (!tx) return;
-    setRawCategories(prev => {
-      const existing = prev.find(c => c.id === ADJUSTMENT_CATEGORY.id);
-      if (!existing) return [...prev, { ...ADJUSTMENT_CATEGORY, ...newMeta() }];
-      return existing.isDeleted ? revise(prev, existing.id, { isDeleted: false }) : prev;
-    });
+    ensureCategory(ADJUSTMENT_CATEGORY);
     addTransaction(tx);
+  };
+
+  const addCardFee = (cardId: string, fee: Pick<Transaction, 'title' | 'amount' | 'date'>) => {
+    ensureCategory(CARD_FEES_CATEGORY);
+    addTransaction({ ...fee, type: 'expense', categoryId: CARD_FEES_CATEGORY.id, accountId: cardId, paymentMethod: 'UPI', tags: [] });
   };
 
   const setDefaultAccount = (id: string) => {
@@ -775,12 +790,27 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const updateGoal = (id: string, data: Partial<GoalDetails>) => setRawGoals(prev => revise<SavingsGoal>(prev, id, data));
 
-  const contributeToGoal = (id: string, amount: number) => {
-    const now = new Date().toISOString();
-    setRawGoals(prev => prev.map(g => (g.id === id ? bump(g, { currentAmount: roundMoney(g.currentAmount + amount) }, now) : g)));
+  const deleteGoal = (id: string, moveToId?: string) => {
+    const goal = goals.find(g => g.id === id);
+    if (!goal) return;
+    // Without a move the money stays where it is, and is free to spend because the goal is gone
+    const moves = moveToId ? [...(goalFunds.get(id)?.byAccount ?? [])].filter(([from]) => from && from !== moveToId) : [];
+    if (moves.length > 0) {
+      addTransactions(
+        moves.map(([from, amount]) =>
+          goalTransfer(goal, {
+            amount,
+            date: format(new Date(), 'yyyy-MM-dd'),
+            from,
+            to: moveToId!,
+            paymentMethod: defaultPaymentMethodFor(accounts.find(a => a.id === from)?.type),
+            isOut: true,
+          })
+        )
+      );
+    }
+    setRawGoals(prev => revise<SavingsGoal>(prev, id, { isDeleted: true }));
   };
-
-  const deleteGoal = (id: string) => setRawGoals(prev => revise<SavingsGoal>(prev, id, { isDeleted: true }));
 
   // Recurring Actions
   const addRecurring = (data: Omit<RecurringTransaction, 'id'>) => {
@@ -816,11 +846,6 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setRawRecurring(prev => prev.map(rec => next.get(rec.id) ?? rec));
     }
     return created.length;
-  };
-
-  const skipRecurring = (id: string) => {
-    const now = new Date().toISOString();
-    setRawRecurring(prev => prev.map(rec => (rec.id === id ? skipCycles(rec, 1, now) : rec)));
   };
 
   // User Settings Actions
@@ -895,6 +920,8 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
         defaultAccount,
         accountBalances,
         totalBalance,
+        goalFunds,
+        reserved,
         accountTransactions,
         addTransaction,
         updateTransaction,
@@ -912,6 +939,7 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
         addAccount,
         updateAccount,
         reconcileAccount,
+        addCardFee,
         setDefaultAccount,
         deleteAccount,
         addCategory,
@@ -929,13 +957,11 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setOverallBudget,
         addGoal,
         updateGoal,
-        contributeToGoal,
         deleteGoal,
         addRecurring,
         updateRecurring,
         deleteRecurring,
         logRecurring,
-        skipRecurring,
         updateSettings,
         toggleTheme,
         isDark,

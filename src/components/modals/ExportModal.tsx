@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { DateField } from '../common/DateField';
 import { flushSync } from 'react-dom';
 import { 
   Download, 
@@ -330,21 +331,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="text-xs font-semibold text-fg-muted mb-1 block">Start Date</label>
-                  <input
-                    type="date"
-                    value={customStart}
-                    onChange={(e) => setCustomStart(e.target.value)}
-                    className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
-                  />
+                  <DateField label="Start date" value={customStart} onChange={setCustomStart} canClear />
                 </div>
                 <div>
                   <label className="text-xs font-semibold text-fg-muted mb-1 block">End Date</label>
-                  <input
-                    type="date"
-                    value={customEnd}
-                    onChange={(e) => setCustomEnd(e.target.value)}
-                    className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
-                  />
+                  <DateField label="End date" value={customEnd} onChange={setCustomEnd} canClear />
                 </div>
               </div>
             </div>

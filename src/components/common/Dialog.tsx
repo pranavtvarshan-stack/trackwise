@@ -1,5 +1,6 @@
-import React, { useEffect } from 'react';
+import React from 'react';
 import { X } from 'lucide-react';
+import { useEscape } from './useEscape';
 
 interface DialogProps {
   title: string;
@@ -10,15 +11,9 @@ interface DialogProps {
 }
 
 export const Dialog: React.FC<DialogProps> = ({ title, onClose, children, busy = false }) => {
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      // In an open dropdown, Escape closes only the list
-      if (e.target instanceof HTMLOptionElement) return;
-      if (e.key === 'Escape' && !busy) onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [busy, onClose]);
+  useEscape(() => {
+    if (!busy) onClose();
+  });
 
   return (
     <div className="!m-0 fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 animate-scrim">

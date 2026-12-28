@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { DateField } from './DateField';
 import { format } from 'date-fns';
 import { useExpense } from '../../context/ExpenseContext';
 import { defaultPaymentMethodFor, isUsableAccount, methodFitsAccount } from '../../utils/accounts';
@@ -43,7 +44,7 @@ const SettleDialog: React.FC<{ item: Settlement; onClose: () => void }> = ({ ite
           </div>
           <div>
             <label htmlFor="settle-date" className={LABEL_CLASS}>Date</label>
-            <input id="settle-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} className={FIELD_CLASS} />
+            <DateField id="settle-date" label="Date" value={date} onChange={setDate} />
           </div>
         </div>
         <MethodAccountFields

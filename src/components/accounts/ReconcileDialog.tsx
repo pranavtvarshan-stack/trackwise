@@ -24,11 +24,12 @@ export const ReconcileDialog: React.FC<ReconcileDialogProps> = ({ account, onClo
   const shown = isCard ? 0 - tracked : tracked;
   const value = input.trim() === '' ? NaN : Number(input);
   const actual = isCard ? 0 - value : value;
+  const isNegative = !isCard && value < 0;
   const adjustment = Number.isFinite(value) ? balanceAdjustment(tracked, actual) : null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!Number.isFinite(value)) return;
+    if (!Number.isFinite(value) || isNegative) return;
     if (adjustment) reconcileAccount(account.id, actual, format(new Date(), 'yyyy-MM-dd'));
     onDone(
       adjustment
@@ -63,7 +64,8 @@ export const ReconcileDialog: React.FC<ReconcileDialogProps> = ({ account, onClo
           </p>
         </div>
         <div role="status" className="text-sm">
-          {Number.isFinite(value) &&
+          {isNegative && <p className="p-3.5 rounded-xl bg-expense-soft text-expense-text">Only a credit card can be below zero.</p>}
+          {Number.isFinite(value) && !isNegative &&
             (adjustment ? (
               <p className="p-3.5 rounded-xl bg-warn-soft text-warn-text">
                 The difference is <strong>{money(adjustment.amount)}</strong>. This adds it as{' '}
@@ -78,7 +80,7 @@ export const ReconcileDialog: React.FC<ReconcileDialogProps> = ({ account, onClo
           <button type="button" onClick={onClose} className="btn text-fg-muted hover:text-fg hover:bg-muted">
             Cancel
           </button>
-          <button type="submit" disabled={!Number.isFinite(value)} className="btn btn-primary">
+          <button type="submit" disabled={!Number.isFinite(value) || isNegative} className="btn btn-primary">
             {adjustment ? 'Add adjustment' : 'Done'}
           </button>
         </div>

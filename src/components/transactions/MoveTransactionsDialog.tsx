@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { useExpense } from '../../context/ExpenseContext';
 import { Transaction } from '../../types';
-import { isUsableAccount, methodFitsAccount } from '../../utils/accounts';
+import { isUsableAccount, methodFitsAccount, moveTransactions } from '../../utils/accounts';
 import { AccountSelect } from '../common/AccountSelect';
+import { FundsGate } from '../common/FundsGate';
 import { Dialog } from '../common/Dialog';
 import { LABEL_CLASS } from '../common/formStyles';
 
@@ -17,6 +18,7 @@ const count = (n: number) => `${n} transaction${n === 1 ? '' : 's'}`;
 export const MoveTransactionsDialog: React.FC<MoveTransactionsDialogProps> = ({ transactions, onClose, onMoved }) => {
   const { accounts, moveToAccount } = useExpense();
   const [targetId, setTargetId] = useState('');
+  const [isChecking, setIsChecking] = useState(false);
 
   const sources = new Set(transactions.map((tx) => tx.accountId));
   // When everything is in one account, moving it there again makes no sense
@@ -31,6 +33,19 @@ export const MoveTransactionsDialog: React.FC<MoveTransactionsDialogProps> = ({ 
     moveToAccount(new Set(toMove.map((tx) => tx.id)), target.id);
     onMoved(`Moved ${count(toMove.length)} to ${target.name}.`);
   };
+
+  if (isChecking && target) {
+    const ids = new Set(toMove.map((tx) => tx.id));
+    return (
+      <FundsGate
+        change={(txs) => moveTransactions(txs, ids, target, '')}
+        kinds={['short', 'limit']}
+        onReady={move}
+        onChangeAccount={() => setIsChecking(false)}
+        onClose={onClose}
+      />
+    );
+  }
 
   return (
     <Dialog title={`Move ${count(transactions.length)}`} onClose={onClose}>
@@ -68,7 +83,7 @@ export const MoveTransactionsDialog: React.FC<MoveTransactionsDialogProps> = ({ 
         </button>
         <button
           type="button"
-          onClick={move}
+          onClick={() => setIsChecking(true)}
           disabled={toMove.length === 0}
           className="btn btn-primary"
         >

@@ -7,11 +7,29 @@ import {
 } from '../services/googleSheetsService';
 import { SHEET_NOT_FOUND, TOKEN_EXPIRED } from '../services/sheets/googleApi';
 import { SheetStructureError } from '../services/sheets/schema';
-import { endGoogleSession, LOGOUT_PENDING_KEY } from '../services/disconnect';
+import {
+  addPendingLogout,
+  clearPendingLogout,
+  endGoogleSession,
+  readPendingLogouts,
+} from '../services/disconnect';
+import {
+  activateAccount,
+  activeAccountId,
+  AUTH_STORAGE_KEYS,
+  forgetAccount,
+  forgetAllAccounts,
+  readAccounts,
+  rememberActiveAccount,
+  saveAccount,
+  SavedAccount,
+} from '../services/savedAccounts';
 import { ADOPT_GUEST_KEY } from '../utils/idbStorage';
 
 const SYNC_LOCK_NAME = 'trackwise_sheets_sync';
 const OAUTH_PKCE_STORAGE_KEY = 'trackwise_oauth_pkce';
+/** How long switching accounts waits for a sync that is still running. */
+const SWITCH_WAIT_MS = 5000;
 
 // In-memory sequential fallback mutex when Web Locks API is unavailable
 let fallbackSyncLockChain: Promise<void> = Promise.resolve();
@@ -37,18 +55,6 @@ async function withSyncLock<T>(task: () => Promise<T>): Promise<T> {
     release();
   }
 }
-
-export const AUTH_STORAGE_KEYS = {
-  USER: 'trackwise_auth_user',
-  TOKEN: 'trackwise_auth_token',
-  EXPIRES_AT: 'trackwise_auth_expires_at',
-  OFFLINE_MODE: 'trackwise_offline_mode',
-  CUSTOM_CLIENT_ID: 'trackwise_custom_google_client_id',
-  SHEET_ID: 'trackwise_sheet_id',
-  SHEET_URL: 'trackwise_sheet_url',
-  LAST_SYNC: 'trackwise_last_sync',
-  OAUTH_STATE: 'trackwise_oauth_state',
-};
 
 // Request strictly drive.file scope + openid email profile
 const OAUTH_SCOPES = 'openid email profile https://www.googleapis.com/auth/drive.file';
@@ -201,7 +207,14 @@ interface GoogleAuthContextType {
   isConfigured: boolean;
   loginWithGoogle: () => void;
   loginWithRedirect: () => void;
+  /** Signs out the open account only. */
   logout: () => void;
+  logoutAll: () => void;
+  /** Everyone signed in on this device, the open account included. */
+  accounts: SavedAccount[];
+  isSwitching: boolean;
+  switchAccount: (id: string) => void;
+  addAccount: () => void;
   continueOffline: () => void;
   setCustomClientId: (id: string) => void;
   reconnectSync: () => void;
@@ -233,6 +246,12 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return null;
     }
   });
+
+  const [accounts, setAccounts] = useState<SavedAccount[]>(() => {
+    rememberActiveAccount(); // someone who signed in before there was a list
+    return readAccounts();
+  });
+  const [isSwitching, setIsSwitching] = useState(false);
 
   const [accessToken, setAccessToken] = useState<string | null>(() => {
     return localStorage.getItem(AUTH_STORAGE_KEYS.TOKEN) || null;
@@ -271,10 +290,14 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     try {
       const res = await fetch('/api/auth/refresh', {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
+        body: JSON.stringify({ account: user?.id }),
       });
       if (res.ok) {
         const data = await res.json();
+        // Another tab has switched accounts: this token must not be used for the new one.
+        if (user && activeAccountId() !== user.id) return null;
         if (data.access_token) {
           const freshToken = data.access_token;
           const expiresAt = Date.now() + (data.expires_in || 3600) * 1000;
@@ -290,7 +313,7 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
 
     return accessToken;
-  }, [accessToken, tokenExpiresAt]);
+  }, [accessToken, tokenExpiresAt, user]);
 
   // Shared authorization code processing function with exact redirect_uri and PKCE verifier
   const processAuthCode = useCallback(
@@ -306,6 +329,7 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             code,
             redirect_uri: redirectUri,
             code_verifier: codeVerifier || undefined,
+            replace_all: readPendingLogouts() === 'all' || undefined,
           }),
         });
 
@@ -323,11 +347,23 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           throw new Error(exchangeData.error || 'Failed to exchange authorization code.');
         }
 
-        // A new sign-in replaces any old session that could not be ended.
-        localStorage.removeItem(LOGOUT_PENDING_KEY);
         const freshToken = exchangeData.access_token;
         const expiresIn = exchangeData.expires_in || 3600;
         const expiresAt = Date.now() + expiresIn * 1000;
+
+        // Who is this? Nothing is saved before we know, as someone else may be signed in already.
+        const profile = await fetchGoogleUserInfo(freshToken);
+        // A new sign-in replaces this person's old session that could not be ended.
+        clearPendingLogout(profile.id);
+
+        const openId = activeAccountId();
+        if (openId && openId !== profile.id) {
+          rememberActiveAccount();
+          saveAccount(profile);
+          activateAccount(profile.id, { token: freshToken, expiresAt });
+          window.location.replace('/');
+          return;
+        }
 
         setAccessToken(freshToken);
         setTokenExpiresAt(expiresAt);
@@ -336,15 +372,16 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         setIsOfflineMode(false);
         localStorage.setItem(AUTH_STORAGE_KEYS.OFFLINE_MODE, 'false');
 
-        // Fetch user identity profile
-        const profile = await fetchGoogleUserInfo(freshToken);
         setUser(profile);
         localStorage.setItem(AUTH_STORAGE_KEYS.USER, JSON.stringify(profile));
+        rememberActiveAccount();
+        setAccounts(readAccounts());
         setIsAuthenticating(false);
 
         // Discover or create Google Sheet
         setSyncInfo((prev) => ({ ...prev, syncState: 'syncing', errorMessage: undefined }));
         const sheet = await findOrCreateTrackWiseSheet(freshToken);
+        if (activeAccountId() !== profile.id) return;
         setSyncInfo((prev) => ({
           ...prev,
           spreadsheetId: sheet.spreadsheetId,
@@ -379,23 +416,33 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   useEffect(() => {
     let mounted = true;
     const trySilentRestore = async () => {
-      if (localStorage.getItem(LOGOUT_PENDING_KEY)) {
-        // The user signed out while the server was unreachable: finish that, do not sign back in.
-        if (!initialRedirectResult.code && (await endGoogleSession(null)).ended) {
-          localStorage.removeItem(LOGOUT_PENDING_KEY);
-        }
+      if (initialRedirectResult.code) return; // signing in right now
+
+      // Someone signed out while the server was unreachable: finish that, do not sign them back in.
+      const pending = readPendingLogouts();
+      if (pending === 'all') {
+        if ((await endGoogleSession(null)).ended) clearPendingLogout();
         return;
       }
+      for (const id of pending) {
+        if ((await endGoogleSession(null, id)).ended) clearPendingLogout(id);
+      }
+      // Signed out, with other accounts still here: the user chooses which one to open.
+      if (!user && (pending.length > 0 || readAccounts().length > 0)) return;
+
       if (accessToken && tokenExpiresAt && Date.now() < tokenExpiresAt - 60000) {
         return;
       }
       try {
         const res = await fetch('/api/auth/refresh', {
           method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
+          body: JSON.stringify({ account: user?.id }),
         });
         if (res.ok && mounted) {
           const data = await res.json();
+          if (activeAccountId() !== (user?.id ?? null)) return;
           if (data.access_token) {
             const freshToken = data.access_token;
             const expiresAt = Date.now() + (data.expires_in || 3600) * 1000;
@@ -409,6 +456,8 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               if (mounted) {
                 setUser(profile);
                 localStorage.setItem(AUTH_STORAGE_KEYS.USER, JSON.stringify(profile));
+                rememberActiveAccount();
+                setAccounts(readAccounts());
                 setIsOfflineMode(false);
                 localStorage.setItem(AUTH_STORAGE_KEYS.OFFLINE_MODE, 'false');
               }
@@ -425,6 +474,16 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       mounted = false;
     };
   }, []);
+
+  // Another tab switched accounts or signed out. This one still holds the previous person's data.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== AUTH_STORAGE_KEYS.USER) return;
+      if (activeAccountId() !== (user?.id ?? null)) window.location.replace('/');
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [user]);
 
   const isTokenExpired = Boolean(
     accessToken && tokenExpiresAt && Date.now() > tokenExpiresAt - 60000
@@ -449,7 +508,7 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
    * Stores PKCE verifier + state in localStorage with 10-minute expiry (mobile PWA safe).
    * Strictly matches window.location.origin (no trailing slash).
    */
-  const loginWithRedirect = useCallback(async () => {
+  const startSignIn = useCallback(async (options: { email?: string; chooseAccount?: boolean } = {}) => {
     setAuthError(null);
     if (!effectiveClientId) {
       setAuthError('Google Client ID is not configured. Please check VITE_GOOGLE_CLIENT_ID.');
@@ -493,9 +552,10 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       response_type: 'code',
       scope: OAUTH_SCOPES,
       access_type: 'offline',
-      prompt: 'consent',
+      prompt: options.chooseAccount ? 'select_account consent' : 'consent',
       state,
     });
+    if (options.email) params.set('login_hint', options.email);
 
     if (challenge) {
       params.set('code_challenge', challenge);
@@ -505,18 +565,48 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     window.location.assign(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
   }, [effectiveClientId, isOfflineMode]);
 
+  const loginWithRedirect = useCallback(() => {
+    startSignIn();
+  }, [startSignIn]);
+
   // Primary entrypoint is now Direct Redirect
   const loginWithGoogle = useCallback(() => {
     loginWithRedirect();
   }, [loginWithRedirect]);
 
   const reconnectSync = useCallback(() => {
-    loginWithRedirect();
-  }, [loginWithRedirect]);
+    startSignIn({ email: user?.email });
+  }, [startSignIn, user]);
 
-  const logout = useCallback(async () => {
-    const { ended } = await endGoogleSession(accessToken);
-    if (!ended) localStorage.setItem(LOGOUT_PENDING_KEY, 'true');
+  /** Google asks which account to use, so a second one can be added. */
+  const addAccount = useCallback(() => {
+    startSignIn({ chooseAccount: true });
+  }, [startSignIn]);
+
+  /** Opens another saved account. The page reloads, so nothing of the previous one is left in memory. */
+  const switchAccount = useCallback(
+    async (id: string) => {
+      if (id === user?.id || !readAccounts().some((a) => a.id === id)) return;
+      setIsSwitching(true);
+      await Promise.race([
+        withSyncLock(async () => undefined),
+        new Promise((resolve) => setTimeout(resolve, SWITCH_WAIT_MS)),
+      ]);
+      rememberActiveAccount();
+      localStorage.removeItem(ADOPT_GUEST_KEY); // left behind by a sign-in that was cancelled
+      if (activateAccount(id)) window.location.replace('/');
+      else setIsSwitching(false);
+    },
+    [user]
+  );
+
+  const signOut = useCallback(async (everyone: boolean) => {
+    const account = everyone ? undefined : user?.id;
+    const { ended } = await endGoogleSession(accessToken, account);
+    if (!ended) addPendingLogout(account);
+    if (account) forgetAccount(account);
+    else forgetAllAccounts();
+    setAccounts(readAccounts());
 
     setUser(null);
     setAccessToken(null);
@@ -533,7 +623,15 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     localStorage.removeItem(OAUTH_PKCE_STORAGE_KEY);
     // Otherwise the next person to sign in here would sync into this user's Sheet.
     setSyncInfo({ spreadsheetId: null, spreadsheetUrl: null, lastSyncedAt: null, syncState: 'idle', pendingCount: 0 });
-  }, [accessToken]);
+  }, [accessToken, user]);
+
+  const logout = useCallback(() => {
+    signOut(false);
+  }, [signOut]);
+
+  const logoutAll = useCallback(() => {
+    signOut(true);
+  }, [signOut]);
 
   const dismissSyncNotice = useCallback(() => {
     setSyncInfo((prev) => ({ ...prev, errorMessage: undefined, warnings: undefined }));
@@ -550,12 +648,15 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
    */
   const performSync = useCallback(
     async (data: SyncDataset, currencySymbol: string): Promise<SyncResult> => {
-      if (!user || !navigator.onLine) {
+      if (!user || isAuthenticating || !navigator.onLine) {
         return { success: false };
       }
+      // Signed out, or switched in another tab, while this was running
+      const isStillOpen = () => activeAccountId() === user.id;
 
       // Auto-refresh token if needed before syncing
       const activeToken = await getValidAccessToken();
+      if (!isStillOpen()) return { success: false };
       if (!activeToken) {
         setSyncInfo((prev) => ({ ...prev, syncState: 'token_expired' }));
         return { success: false };
@@ -563,6 +664,7 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
       const openSheet = async (): Promise<string> => {
         const sheet = await findOrCreateTrackWiseSheet(activeToken);
+        if (!isStillOpen()) throw new Error('This account is no longer open.');
         setSyncInfo((prev) => ({
           ...prev,
           spreadsheetId: sheet.spreadsheetId,
@@ -574,7 +676,7 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       };
 
       return withSyncLock(async (): Promise<SyncResult> => {
-        if (!navigator.onLine) {
+        if (!navigator.onLine || !isStillOpen()) {
           return { success: false };
         }
 
@@ -591,6 +693,7 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             result = await syncWithSheet(activeToken, await openSheet(), data, currencySymbol);
           }
 
+          if (!isStillOpen()) return { success: false };
           const nowIso = new Date().toISOString();
           const { merged, changed, warnings } = result;
           setSyncInfo((prev) => ({
@@ -605,6 +708,7 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
           return { success: true, namespace: user.email, merged, changed };
         } catch (err: any) {
+          if (!isStillOpen()) return { success: false };
           console.error('TrackWise Sheets Sync Error:', err);
           const isExp = err?.message === TOKEN_EXPIRED;
           const message =
@@ -621,7 +725,7 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         }
       });
     },
-    [user, syncInfo.spreadsheetId, getValidAccessToken]
+    [user, isAuthenticating, syncInfo.spreadsheetId, getValidAccessToken]
   );
 
   return (
@@ -640,6 +744,11 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         loginWithGoogle,
         loginWithRedirect,
         logout,
+        logoutAll,
+        accounts,
+        isSwitching,
+        switchAccount,
+        addAccount,
         continueOffline,
         setCustomClientId,
         reconnectSync,

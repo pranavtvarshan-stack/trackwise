@@ -1,5 +1,5 @@
-import { addDays, addMonths, addWeeks, addYears, format, parseISO } from 'date-fns';
-import { RecurringTransaction, Transaction } from '../types';
+import { addDays, addMonths, addWeeks, addYears, differenceInCalendarDays, format, parseISO } from 'date-fns';
+import { RecurringTransaction, SkippedCycles, Transaction } from '../types';
 import { bump } from './accounts';
 import { normalizePaymentMethod } from './formatters';
 
@@ -52,7 +52,7 @@ export function logCycles(
   const dates = due.length === 0 ? [item.nextDueDate > today ? today : item.nextDueDate] : mode === 'all' ? due : [due[0]];
   const isTransfer = item.type === 'transfer';
   return {
-    item: skipCycles(item, dates.length, now),
+    item: bump(item, { nextDueDate: advanceDate(item.nextDueDate, item.frequency, dates.length), skip: undefined }, now),
     transactions: dates.map((date) => ({
       id: newId(),
       title: `${item.title} (Recurring)`,
@@ -74,6 +74,33 @@ export function logCycles(
   };
 }
 
-/** Moves the due date on without logging anything. */
-export const skipCycles = (item: RecurringTransaction, cycles: number, now: string): RecurringTransaction =>
-  bump(item, { nextDueDate: advanceDate(item.nextDueDate, item.frequency, cycles) }, now);
+// ── Skipping and pausing ─────────────────────────────────────────────────────
+
+/** The skip that led to the current due date. Null once the bill is logged or its date is edited. */
+export const currentSkip = (item: RecurringTransaction): SkippedCycles | null =>
+  item.skip && item.skip.to === item.nextDueDate ? item.skip : null;
+
+/** Moves the due date on without logging anything. Skipping again adds to the first skip. */
+export function skipChanges(item: RecurringTransaction, cycles: number): Pick<RecurringTransaction, 'nextDueDate' | 'skip'> {
+  const before = currentSkip(item);
+  const from = before?.from ?? item.nextDueDate;
+  const total = (before?.cycles ?? 0) + cycles;
+  const to = advanceDate(from, item.frequency, total);
+  return { nextDueDate: to, skip: { from, to, cycles: total } };
+}
+
+/** A resumed bill starts from its next due date, so the paused months are not overdue. */
+export function resumeChanges(item: RecurringTransaction, today: string): Pick<RecurringTransaction, 'active' | 'nextDueDate' | 'skip'> {
+  let cycles = 0;
+  while (cycles < MAX_CYCLES && advanceDate(item.nextDueDate, item.frequency, cycles) < today) cycles++;
+  return { active: true, nextDueDate: advanceDate(item.nextDueDate, item.frequency, cycles), skip: undefined };
+}
+
+const REMIND_DAYS = 3;
+
+/** True from 3 days before a skipped bill is due again. A daily one is mentioned only on the day. */
+export function isRestarting(item: RecurringTransaction, today: string): boolean {
+  if (item.isDeleted || !item.active || !currentSkip(item)) return false;
+  const days = differenceInCalendarDays(parseISO(item.nextDueDate), parseISO(today));
+  return days >= 0 && days <= (item.frequency === 'daily' ? 0 : REMIND_DAYS);
+}

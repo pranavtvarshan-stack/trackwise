@@ -1,17 +1,21 @@
 import React, { useMemo, useState } from 'react';
-import { Archive, ArchiveRestore, Edit2, Plus, Scale, Star, Trash2 } from 'lucide-react';
+import { AlertTriangle, Archive, ArchiveRestore, Edit2, Plus, Scale, Star, Trash2 } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
 import { Account } from '../../types';
 import { ACCOUNT_TYPE_ICONS, ACCOUNT_TYPE_LABELS, isUsableAccount, touchesAccount } from '../../utils/accounts';
-import { formatCurrency } from '../../utils/formatters';
+import { isOverdrawn } from '../../utils/funds';
+import { formatCurrency, roundMoney } from '../../utils/formatters';
 import { CategoryIcon } from '../common/CategoryIcon';
 import { ACCOUNT_TILES } from '../common/accountTiles';
-import { billPayment, cardStatus } from '../../utils/creditCards';
+import { billPayment, cardBill, cardStatus } from '../../utils/creditCards';
 import { TransactionDraft } from '../../utils/duplicate';
 import { format } from 'date-fns';
 import { AccountForm } from './AccountForm';
+import { CardFeeDialog } from './CardFeeDialog';
+import { BorrowedMoney } from '../common/BorrowedMoney';
 import { CardDetails } from './CardDetails';
 import { DeleteAccountDialog } from './DeleteAccountDialog';
+import { AddMoneyDialog } from '../common/AddMoneyDialog';
 import { ReconcileDialog } from './ReconcileDialog';
 
 const ACTION =
@@ -23,14 +27,19 @@ interface AccountManagerProps {
 }
 
 export const AccountManager: React.FC<AccountManagerProps> = ({ onOpenDraft }) => {
-  const { accounts, transactions, accountBalances, totalBalance, defaultAccount, settings, updateAccount, setDefaultAccount } =
+  const { accounts, transactions, accountBalances, reserved, totalBalance, defaultAccount, settings, updateAccount, setDefaultAccount } =
     useExpense();
   const [editing, setEditing] = useState<Account | 'new' | null>(null);
   const [reconciling, setReconciling] = useState<Account | null>(null);
+  const [chargingFee, setChargingFee] = useState<Account | null>(null);
+  const [addingTo, setAddingTo] = useState<Account | null>(null);
   const [message, setMessage] = useState('');
   const today = format(new Date(), 'yyyy-MM-dd');
   const [deleting, setDeleting] = useState<Account | null>(null);
 
+  const cardDebt = roundMoney(
+    accounts.reduce((sum, a) => (a.type === 'credit_card' ? sum + Math.max(0, -(accountBalances.get(a.id) ?? 0)) : sum), 0)
+  );
   const active = accounts.filter(isUsableAccount);
   const archived = accounts.filter((a) => a.isArchived);
   const counts = useMemo(
@@ -40,11 +49,13 @@ export const AccountManager: React.FC<AccountManagerProps> = ({ onOpenDraft }) =
 
   const renderAccount = (account: Account) => {
     const balance = accountBalances.get(account.id) ?? 0;
+    const kept = reserved.get(account.id) ?? 0;
     const isDefault = account.id === defaultAccount?.id;
     const canDelete = active.some((a) => a.id !== account.id);
     const count = counts.get(account.id) ?? 0;
     const card = account.type === 'credit_card' ? cardStatus(account, balance, transactions, today) : null;
-    const payment = card && billPayment(account, card.used, accounts);
+    const bill = card && cardBill(account, transactions, today);
+    const payment = card && billPayment(account, bill?.remaining || card.used, accounts);
     return (
       <li key={account.id} className={`${ACCOUNT_TILES[account.type]} rounded-3xl p-4 sm:p-5 space-y-3`}>
         <div className="flex items-start justify-between gap-3">
@@ -67,16 +78,42 @@ export const AccountManager: React.FC<AccountManagerProps> = ({ onOpenDraft }) =
         </div>
         <div>
           <p className={`text-2xl font-bold tracking-tight ${balance < 0 ? 'text-expense-text': 'text-fg'}`}>
-            {formatCurrency(balance, settings.currency, settings.showDecimals)}
+            {formatCurrency(card ? Math.abs(balance) : balance, settings.currency, settings.showDecimals)}
           </p>
+          {card && <p className="text-xs font-semibold text-fg">{card.extra > 0 ? 'Your extra money on this card' : card.used > 0 ? 'You owe' : 'Nothing to pay'}</p>}
           <p className="text-xs text-fg-muted">
             Opening balance {formatCurrency(account.openingBalance, settings.currency, settings.showDecimals)}
           </p>
+          {isOverdrawn(account, balance) && (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <p className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface text-xs font-semibold text-expense-text">
+                <AlertTriangle size={13} aria-hidden="true" /> Below zero
+              </p>
+              <button type="button" onClick={() => setAddingTo(account)} aria-label={`Add money to ${account.name}`} className="btn btn-primary">
+                <Plus size={15} aria-hidden="true" /> Add money
+              </button>
+            </div>
+          )}
+          {kept > 0 && (
+            <dl className="mt-3 grid grid-cols-2 gap-3 text-xs">
+              <div>
+                <dt className="text-fg-muted">Free to spend</dt>
+                <dd className={`text-sm font-semibold ${balance < kept ? 'text-expense-text' : 'text-fg'}`}>
+                  {formatCurrency(balance - kept, settings.currency, settings.showDecimals)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-fg-muted">Reserved for goals</dt>
+                <dd className="text-sm font-semibold text-fg">{formatCurrency(kept, settings.currency, settings.showDecimals)}</dd>
+              </div>
+            </dl>
+          )}
         </div>
         {card && (
           <CardDetails
-            name={account.name}
-            limit={account.creditLimit}
+            card={account}
+            bill={bill}
+            onAddFee={() => setChargingFee(account)}
             status={card}
             onPay={payment ? () => onOpenDraft(payment) : undefined}
           />
@@ -133,6 +170,8 @@ export const AccountManager: React.FC<AccountManagerProps> = ({ onOpenDraft }) =
               {formatCurrency(totalBalance, settings.currency, settings.showDecimals)}
             </strong>{' '}
             across {accounts.length} account{accounts.length === 1 ? '' : 's'}
+            {cardDebt > 0 &&
+              `: ${formatCurrency(roundMoney(totalBalance + cardDebt), settings.currency, settings.showDecimals)} of your own money, minus ${formatCurrency(cardDebt, settings.currency, settings.showDecimals)} owed on cards`}
           </p>
         </div>
         <button
@@ -151,6 +190,8 @@ export const AccountManager: React.FC<AccountManagerProps> = ({ onOpenDraft }) =
       )}
 
       <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-start">{active.map(renderAccount)}</ul>
+
+      <BorrowedMoney />
 
       {archived.length > 0 && (
         <section className="space-y-3">
@@ -173,6 +214,27 @@ export const AccountManager: React.FC<AccountManagerProps> = ({ onOpenDraft }) =
             setReconciling(null);
             setMessage(text);
           }}
+        />
+      )}
+      {chargingFee && (
+        <CardFeeDialog
+          card={chargingFee}
+          onClose={() => setChargingFee(null)}
+          onDone={(text) => {
+            setChargingFee(null);
+            setMessage(text);
+          }}
+        />
+      )}
+      {addingTo && (
+        <AddMoneyDialog
+          accountId={addingTo.id}
+          needed={-(accountBalances.get(addingTo.id) ?? 0)}
+          onAdded={() => {
+            setMessage(`Added money to ${addingTo.name}.`);
+            setAddingTo(null);
+          }}
+          onClose={() => setAddingTo(null)}
         />
       )}
       {deleting && <DeleteAccountDialog account={deleting} onClose={() => setDeleting(null)} />}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { RecurringTransaction } from '../types';
 import { computeAccountBalances, computeTotals, deleteAccountAndReassign } from '../utils/accounts';
-import { advanceDate, canLog, dueDates, logCycles, monthlyAmount, skipCycles } from '../utils/recurring';
+import { advanceDate, canLog, currentSkip, dueDates, isRestarting, logCycles, monthlyAmount, resumeChanges, skipChanges } from '../utils/recurring';
 import { createBackup, restoreBackup } from '../utils/backup';
 import { DEFAULT_USER_SETTINGS } from '../utils/storage';
 import { mergeDatasets } from '../services/sheets/merge';
@@ -57,7 +57,29 @@ describe('logging', () => {
     expect(r.item.nextDueDate).toBe('2027-01-28');
   });
   it('skips without logging', () => {
-    expect(skipCycles(rec(), 1, NOW)).toMatchObject({ nextDueDate: '2027-01-01', rev: 2 });
+    expect(skipChanges(rec(), 1)).toEqual({ nextDueDate: '2027-01-01', skip: { from: '2026-12-01', to: '2027-01-01', cycles: 1 } });
+  });
+  it('adds a second skip to the first, counted from the original date', () => {
+    const once = { ...rec({ nextDueDate: '2027-01-31' }), ...skipChanges(rec({ nextDueDate: '2027-01-31' }), 1) };
+    expect(once.nextDueDate).toBe('2027-02-28');
+    expect(skipChanges(once, 1)).toEqual({ nextDueDate: '2027-03-31', skip: { from: '2027-01-31', to: '2027-03-31', cycles: 2 } });
+  });
+  it('forgets the skip once the bill is logged or its date is edited', () => {
+    const skipped = { ...rec(), ...skipChanges(rec(), 1) };
+    expect(currentSkip(skipped)?.cycles).toBe(1);
+    expect(currentSkip({ ...skipped, nextDueDate: '2027-01-05' })).toBeNull();
+    expect(logCycles(skipped, 'one', '2027-01-01', NOW, id).item.skip).toBeUndefined();
+  });
+  it('reminds from 3 days before a skipped bill returns', () => {
+    const skipped = { ...rec(), ...skipChanges(rec(), 1) };
+    expect(['2026-12-28', '2026-12-29', '2027-01-01', '2027-01-02'].map((d) => isRestarting(skipped, d))).toEqual([false, true, true, false]);
+    expect(isRestarting({ ...skipped, active: false }, '2026-12-30')).toBe(false);
+    expect(isRestarting(rec({ nextDueDate: '2027-01-01' }), '2026-12-30')).toBe(false);
+  });
+  it('resumes from the next due date, without the paused months', () => {
+    expect(resumeChanges(rec({ active: false, nextDueDate: '2026-08-31' }), TODAY)).toEqual({ active: true, nextDueDate: '2026-12-31', skip: undefined });
+    expect(resumeChanges(rec({ active: false, nextDueDate: TODAY }), TODAY).nextDueDate).toBe(TODAY);
+    expect(resumeChanges(rec({ active: false, nextDueDate: '2027-02-01' }), TODAY).nextDueDate).toBe('2027-02-01');
   });
 });
 

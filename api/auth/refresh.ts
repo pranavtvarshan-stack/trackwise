@@ -1,4 +1,7 @@
 const REFRESH_COOKIE_NAME = 'trackwise_refresh_token';
+/** Several people can be signed in, each with their own cookie. The name without an ID is from before that. */
+const cookieNameFor = (account: string) => `${REFRESH_COOKIE_NAME}_${account}`;
+const isAccountId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value);
 const REFRESH_COOKIE_MAX_AGE = 180 * 24 * 60 * 60; // 180 days in seconds
 
 function parseCookies(cookieHeader?: string): Record<string, string> {
@@ -34,6 +37,35 @@ function serializeCookie(
   return parts.join('; ');
 }
 
+async function getRequestBody(req: any): Promise<any> {
+  if (req.body) {
+    if (typeof req.body === 'string') {
+      try {
+        return JSON.parse(req.body);
+      } catch {
+        return {};
+      }
+    }
+    return req.body;
+  }
+  // Earlier versions of the app send no body, so there is nothing to wait for
+  if (!Number(req.headers?.['content-length'])) return {};
+  return new Promise((resolve) => {
+    let data = '';
+    req.on('data', (chunk: any) => {
+      data += chunk;
+    });
+    req.on('end', () => {
+      try {
+        resolve(data ? JSON.parse(data) : {});
+      } catch {
+        resolve({});
+      }
+    });
+    req.on('error', () => resolve({}));
+  });
+}
+
 function sendJson(res: any, status: number, data: any) {
   if (typeof res.status === 'function' && typeof res.json === 'function') {
     return res.status(status).json(data);
@@ -50,6 +82,31 @@ function isSecureConnection(req: any): boolean {
   return false;
 }
 
+/** The Google user ID. The ID token came straight from Google over HTTPS, so its signature need not be checked. */
+function accountIdOf(tokenData: any): string | null {
+  try {
+    const { sub } = JSON.parse(Buffer.from(tokenData.id_token.split('.')[1], 'base64url').toString('utf8'));
+    return isAccountId(sub) ? sub : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whose token this is: read from Google's answer, or asked from Google if the answer does not say. */
+async function findAccountId(tokenData: any): Promise<string | null> {
+  const known = accountIdOf(tokenData);
+  if (known) return known;
+  try {
+    const response = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+      headers: { Authorization: `Bearer ${tokenData.access_token}` },
+    });
+    const { sub } = await response.json();
+    return response.ok && isAccountId(sub) ? sub : null;
+  } catch {
+    return null;
+  }
+}
+
 export default async function handler(req: any, res: any) {
   if (req.method !== 'POST') {
     return sendJson(res, 405, { error: 'Method Not Allowed' });
@@ -57,7 +114,16 @@ export default async function handler(req: any, res: any) {
 
   try {
     const cookies = parseCookies(req.headers?.cookie);
-    const refreshToken = cookies[REFRESH_COOKIE_NAME];
+    const { account } = await getRequestBody(req);
+    let cookieName = REFRESH_COOKIE_NAME;
+    if (isAccountId(account)) {
+      if (cookies[cookieNameFor(account)]) cookieName = cookieNameFor(account);
+    } else {
+      // The browser does not know who was signed in. Restore them only if there is no doubt.
+      const signedIn = Object.keys(cookies).filter((name) => name.startsWith(cookieNameFor('')) && cookies[name]);
+      if (signedIn.length === 1) cookieName = signedIn[0];
+    }
+    const refreshToken = cookies[cookieName];
 
     if (!refreshToken) {
       return sendJson(res, 200, {
@@ -104,17 +170,30 @@ export default async function handler(req: any, res: any) {
 
     const { access_token, expires_in, refresh_token: newRefreshToken } = tokenData;
 
-    // Google occasionally issues a rotated refresh token
-    if (newRefreshToken) {
-      const cookieStr = serializeCookie(REFRESH_COOKIE_NAME, newRefreshToken, {
-        path: '/api/auth',
-        httpOnly: true,
-        secure: isSecureConnection(req),
-        sameSite: 'Lax',
-        maxAge: REFRESH_COOKIE_MAX_AGE,
-      });
-      res.setHeader('Set-Cookie', [cookieStr]);
+    const cookieHeaders: string[] = [];
+    const setCookie = (name: string, value: string, maxAge: number) =>
+      cookieHeaders.push(
+        serializeCookie(name, value, {
+          path: '/api/auth',
+          httpOnly: true,
+          secure: isSecureConnection(req),
+          sameSite: 'Lax',
+          maxAge,
+        })
+      );
+
+    if (cookieName === REFRESH_COOKIE_NAME && isAccountId(account)) {
+      // The old cookie does not say whose it is. Never hand one person's token to another.
+      if ((await findAccountId(tokenData)) !== account) {
+        return sendJson(res, 200, { authenticated: false, message: 'This account is not signed in.' });
+      }
+      setCookie(cookieNameFor(account), newRefreshToken || refreshToken, REFRESH_COOKIE_MAX_AGE);
+      setCookie(REFRESH_COOKIE_NAME, '', 0);
+    } else if (newRefreshToken) {
+      // Google occasionally issues a rotated refresh token
+      setCookie(cookieName, newRefreshToken, REFRESH_COOKIE_MAX_AGE);
     }
+    if (cookieHeaders.length > 0) res.setHeader('Set-Cookie', cookieHeaders);
 
     return sendJson(res, 200, {
       access_token,

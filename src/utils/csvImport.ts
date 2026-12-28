@@ -284,7 +284,7 @@ function findDuplicates(
       const keys = new Set([[tx.date, tx.amount.toFixed(2), normalizeText(tx.title)].join('|')]);
       if (text !== undefined) keys.add([date, amount, text].join('|'));
       const transferKey =
-        tx.type === 'transfer' ? [tx.date, tx.amount.toFixed(2), tx.accountId === accountId ? 'expense' : 'income'].join('|') : '';
+        tx.type === 'transfer' && tx.accountId !== tx.transferToAccountId ? [tx.date, tx.amount.toFixed(2), tx.accountId === accountId ? 'expense' : 'income'].join('|') : '';
       return { keys, ref, refKey: ref && [date, amount, ref].join('|'), transferKey };
     });
 
@@ -473,6 +473,7 @@ function transferFields(row: ReadyRow, defaults: Pick<ImportDefaults, 'accountId
     splits: undefined,
     owed: undefined,
     settles: undefined,
+    loan: undefined,
     accountId: from,
     transferToAccountId: to,
     paymentMethod: alignPaymentMethod(defaults.paymentMethod, defaults.accounts?.find((a) => a.id === from)?.type),

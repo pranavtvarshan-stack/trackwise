@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { DateField } from '../common/DateField';
 import { 
   Search, 
   Plus, 
@@ -25,10 +26,12 @@ import { balanceEffect } from '../../utils/accounts';
 import { formatCurrency, formatDateDisplay, paymentMethodLabel, roundMoney } from '../../utils/formatters';
 import { AccountFilter } from '../common/AccountFilter';
 import { CategoryIcon } from '../common/CategoryIcon';
+import { FundsGate } from '../common/FundsGate';
 import { EmptyState } from '../common/EmptyState';
 import { useTransactionDisplay } from '../common/useTransactionDisplay';
 import { canRepeat, duplicateOf, TransactionDraft } from '../../utils/duplicate';
 import { parseAmountFilter } from '../../utils/filters';
+import { fundsWarning } from '../../utils/funds';
 import { ownAmount, settlements, validSplits } from '../../utils/shares';
 import { sharedCategoryType } from '../../utils/bulkActions';
 import { format } from 'date-fns';
@@ -63,9 +66,11 @@ export const TransactionList: React.FC<TransactionListProps> = ({
     deleteTransaction,
     addTransaction,
     accounts,
+    goals,
     exportCSV
   } = useExpense();
 
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [previewReceiptUrl, setPreviewReceiptUrl] = useState<string | null>(null);
 
   // The one row that shows its details
@@ -140,7 +145,14 @@ export const TransactionList: React.FC<TransactionListProps> = ({
 
   /** Saves a copy at once, or opens the form if part of the original no longer exists. */
   const repeatToday = (tx: Transaction) => {
-    if (!canRepeat(tx, accounts, categories)) return onDuplicate(copyForToday(tx));
+    const copy = { ...copyForToday(tx), id: 'new', createdAt: '' };
+    // The form explains what is missing, or that the account cannot cover it
+    if (
+      !canRepeat(tx, accounts, categories) ||
+      fundsWarning({ accounts, goals, transactions }, [copy, ...transactions], tx.accountId)
+    ) {
+      return onDuplicate(copyForToday(tx));
+    }
     addTransaction(copyForToday(tx));
     setOpenId(null);
     setBulkMessage(
@@ -151,7 +163,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
 
   const handleDelete = (id: string, title: string) => {
     if (confirm(`Are you sure you want to delete "${title}"?`)) {
-      deleteTransaction(id);
+      setDeletingId(id);
     }
   };
 
@@ -410,18 +422,20 @@ export const TransactionList: React.FC<TransactionListProps> = ({
         {filters.dateRange === 'custom' && (
           <div className="flex flex-wrap items-center gap-2 pt-2 text-xs bg-muted p-2.5 rounded-xl border border-line animate-fade-in">
             <span className="text-fg-muted font-semibold">Custom Period Dates:</span>
-            <input
-              type="date"
+            <DateField
+              label="From date"
               value={filters.customStartDate || ''}
-              onChange={(e) => setFilters((prev) => ({ ...prev, customStartDate: e.target.value }))}
-              className="h-10 px-2.5 bg-surface border border-line-strong rounded-lg font-medium text-fg outline-none"
+              onChange={(value) => setFilters((prev) => ({ ...prev, customStartDate: value }))}
+              canClear
+              className="h-10 px-2.5 bg-surface border border-line-strong rounded-lg font-medium text-fg"
             />
             <span className="text-fg-subtle">to</span>
-            <input
-              type="date"
+            <DateField
+              label="To date"
               value={filters.customEndDate || ''}
-              onChange={(e) => setFilters((prev) => ({ ...prev, customEndDate: e.target.value }))}
-              className="h-10 px-2.5 bg-surface border border-line-strong rounded-lg font-medium text-fg outline-none"
+              onChange={(value) => setFilters((prev) => ({ ...prev, customEndDate: value }))}
+              canClear
+              className="h-10 px-2.5 bg-surface border border-line-strong rounded-lg font-medium text-fg"
             />
           </div>
         )}
@@ -728,6 +742,18 @@ export const TransactionList: React.FC<TransactionListProps> = ({
             </div>
           ))}
         </div>
+      )}
+
+      {deletingId && (
+        <FundsGate
+          change={(txs) => txs.filter((tx) => tx.id !== deletingId)}
+          kinds={['short']}
+          onReady={() => {
+            deleteTransaction(deletingId);
+            setDeletingId(null);
+          }}
+          onClose={() => setDeletingId(null)}
+        />
       )}
 
       {/* Receipt Preview Lightbox Modal */}

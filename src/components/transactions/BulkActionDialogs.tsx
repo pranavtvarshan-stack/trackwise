@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useExpense } from '../../context/ExpenseContext';
 import { Transaction } from '../../types';
 import { categoryFitsType, hasTag, normalizeTag, sharedCategoryType } from '../../utils/bulkActions';
+import { FundsGate } from '../common/FundsGate';
 import { Dialog } from '../common/Dialog';
 import { FIELD_CLASS, LABEL_CLASS } from '../common/formStyles';
 import { optionDot } from '../common/optionDot';
@@ -132,12 +133,27 @@ export const DeleteSelectedDialog: React.FC<Omit<BulkDialogProps, 'onDone'> & { 
   onDone,
 }) => {
   const { deleteTransactions } = useExpense();
+  const [isChecking, setIsChecking] = useState(false);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    deleteTransactions(idsOf(transactions));
-    onDone();
+    setIsChecking(true);
   };
+
+  if (isChecking) {
+    const ids = idsOf(transactions);
+    return (
+      <FundsGate
+        change={(txs) => txs.filter((tx) => !ids.has(tx.id))}
+        kinds={['short']}
+        onReady={() => {
+          deleteTransactions(ids);
+          onDone();
+        }}
+        onClose={onClose}
+      />
+    );
+  }
 
   return (
     <Dialog title={`Delete ${countOf(transactions.length)}?`} onClose={onClose}>

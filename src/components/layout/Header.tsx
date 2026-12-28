@@ -11,14 +11,13 @@ import {
   Moon,
   RefreshCw,
   Check,
-  AlertTriangle,
-  ExternalLink,
-  LogOut,
-  FileSpreadsheet
+  AlertTriangle
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { useExpense } from '../../context/ExpenseContext';
 import { useGoogleAuth } from '../../context/GoogleAuthContext';
+import { AccountAvatar } from '../common/AccountAvatar';
+import { AccountMenu } from './AccountMenu';
 import { Brand } from './Brand';
 
 interface HeaderProps {
@@ -47,19 +46,13 @@ export const Header: React.FC<HeaderProps> = ({ title, onOpenAddModal, onOpenQui
     syncInfo,
     reconnectSync,
     isTokenExpired,
-    loginWithGoogle,
-    logout
+    loginWithGoogle
   } = useGoogleAuth();
 
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [manualSyncing, setManualSyncing] = useState(false);
-  const [avatarError, setAvatarError] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  React.useEffect(() => {
-    setAvatarError(false);
-  }, [user?.picture]);
 
   // Check how many recurring bills are due today or overdue
   const today = format(new Date(), 'yyyy-MM-dd');
@@ -164,70 +157,15 @@ export const Header: React.FC<HeaderProps> = ({ title, onOpenAddModal, onOpenQui
                     aria-expanded={showUserMenu}
                     title={`${user.name} (${user.email})`}
                   >
-                    {user.picture && !avatarError ? (
-                      <img
-                        src={user.picture}
-                        alt={user.name}
-                        referrerPolicy="no-referrer"
-                        onError={() => setAvatarError(true)}
-                        className="w-7 h-7 rounded-full object-cover"
-                      />
-                    ) : (
-                      <div className="w-7 h-7 rounded-full bg-accent text-white font-semibold text-xs flex items-center justify-center">
-                        {user.name.charAt(0).toUpperCase()}
-                      </div>
-                    )}
+                    <AccountAvatar user={user} className="w-7 h-7 text-xs" />
                   </button>
 
                   {showUserMenu && (
-                    <>
-                      <div className="fixed inset-0 z-40" onClick={() => setShowUserMenu(false)} />
-                      <div className="absolute right-0 mt-2 w-64 bg-surface rounded-xl shadow-overlay border border-line py-1.5 z-50 text-sm animate-fade-in divide-y divide-line">
-                        {/* User Identity Header */}
-                        <div className="px-4 py-2">
-                          <p className="font-semibold text-fg truncate">{user.name}</p>
-                          <p className="text-xs text-fg-subtle truncate">{user.email}</p>
-                        </div>
-
-                        {/* Actions */}
-                        <div className="py-1">
-                          {syncInfo.spreadsheetUrl && (
-                            <a
-                              href={syncInfo.spreadsheetUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="w-full text-left px-4 py-3 hover:bg-accent-soft flex items-center gap-2.5 text-fg font-medium transition-colors"
-                            >
-                              <FileSpreadsheet size={14} className="text-income-text" />
-                              <span>Open Google Sheet</span>
-                              <ExternalLink size={12} className="text-fg-subtle ml-auto" />
-                            </a>
-                          )}
-                          <button
-                            onClick={handleManualSync}
-                            disabled={manualSyncing}
-                            className="w-full text-left px-4 py-3 hover:bg-muted flex items-center gap-2.5 text-fg font-medium transition-colors"
-                          >
-                            <RefreshCw size={14} className={`text-accent-text ${manualSyncing ? 'animate-spin': ''}`} />
-                            <span>Sync Now</span>
-                          </button>
-                        </div>
-
-                        {/* Sign Out */}
-                        <div className="py-1">
-                          <button
-                            onClick={() => {
-                              logout();
-                              setShowUserMenu(false);
-                            }}
-                            className="w-full text-left px-4 py-3 hover:bg-expense-soft flex items-center gap-2.5 text-expense-text font-medium transition-colors"
-                          >
-                            <LogOut size={14} />
-                            <span>Sign Out</span>
-                          </button>
-                        </div>
-                      </div>
-                    </>
+                    <AccountMenu
+                      isSyncing={manualSyncing}
+                      onSync={handleManualSync}
+                      onClose={() => setShowUserMenu(false)}
+                    />
                   )}
                 </div>
               </>

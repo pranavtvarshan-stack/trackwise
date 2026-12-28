@@ -28,6 +28,7 @@ import {
   Smartphone,
   Smile,
   Tag,
+  Target,
   TrendingUp,
   Utensils,
   Wallet,
@@ -43,7 +44,7 @@ import {
 const ICONS = new Map<string, LucideIcon>(Object.entries({
   Activity, ArrowLeftRight, Banknote, BookOpen, Briefcase, Building2, Camera, Car, Coffee, Coins,
   CreditCard, Film, Fuel, Gift, Heart, HelpCircle, Home, Landmark, Laptop, Music, Plane, Scale, Shirt,
-  ShoppingBag, ShoppingCart, Smartphone, Smile, Tag, TrendingUp, Utensils, Wallet, Wifi, Zap,
+  ShoppingBag, ShoppingCart, Smartphone, Smile, Tag, Target, TrendingUp, Utensils, Wallet, Wifi, Zap,
   Tool: Wrench, // the name offered in Settings
 }));
 

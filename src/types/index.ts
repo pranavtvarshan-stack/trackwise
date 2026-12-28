@@ -23,9 +23,10 @@ export interface Account extends SyncMeta {
   openingBalance: number; // negative for money owed, e.g. on a credit card
   isDefault: boolean;
   isArchived?: boolean; // hidden from pickers; still counted in the combined total
-  creditLimit?: number; // these three are for credit cards
+  creditLimit?: number; // these four are for credit cards
   statementDay?: number; // 1-31
   dueDay?: number; // 1-31
+  interestRate?: number; // percent a year
   createdAt: string; // ISO
   updatedAt: string; // ISO
 }
@@ -91,6 +92,9 @@ export interface Transaction {
   splits?: SplitPart[]; // used only while they add up to the amount
   owed?: OwedShare[]; // expenses only
   settles?: string; // ID of the OwedShare this money pays back, so it is not income
+  loan?: string; // person: income borrowed from them, or an expense that repays them. See utils/loans.ts
+  goalId?: string; // SavingsGoal this puts money into, or an expense paid from it. See utils/goals.ts
+  goalOut?: boolean; // a transfer that takes money out of the goal instead
   extraRev?: number;
   createdAt: string;
   updatedAt?: string;
@@ -130,6 +134,13 @@ export interface GoogleSyncInfo {
   warnings?: string[];
 }
 
+/** Cycles skipped in a row. It stops applying once the due date moves on. */
+export interface SkippedCycles {
+  from: string; // the due date before skipping, for undo
+  to: string; // the due date after it
+  cycles: number;
+}
+
 export interface RecurringTransaction {
   id: string;
   title: string;
@@ -138,6 +149,7 @@ export interface RecurringTransaction {
   categoryId: string; // empty for transfers
   accountId: string;
   transferToAccountId?: string; // only when type === 'transfer'
+  skip?: SkippedCycles;
   extraRev?: number;
   paymentMethod: PaymentMethod;
   frequency: 'daily' | 'weekly' | 'monthly' | 'yearly';
@@ -155,9 +167,9 @@ export interface SavingsGoal extends SyncMeta {
   id: string;
   name: string;
   targetAmount: number;
-  currentAmount: number;
+  currentAmount: number; // saved before the first contribution; the rest comes from transactions
   targetDate?: string; // YYYY-MM-DD
-  linkedAccountId?: string;
+  linkedAccountId?: string; // where currentAmount is, and where new savings go by default
   createdAt: string; // ISO
   updatedAt: string; // ISO
 }

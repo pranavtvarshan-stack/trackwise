@@ -127,7 +127,8 @@ export const transactionsTab: TabSpec<Transaction> = {
     const paymentMethod = normalizePaymentMethod(str(row[6]));
     const accountId = (extended && str(row[12])) || accountIdForLegacyPaymentMethod(paymentMethod);
     const transferTo = extended ? str(row[13]) : '';
-    if (!isDeleted && type === 'transfer' && (!transferTo || transferTo === accountId)) {
+    // Within one account it moves nothing: it only sets money aside for a goal
+    if (!isDeleted && type === 'transfer' && !transferTo) {
       return invalid('the transfer has no valid destination account');
     }
     const updatedAt = str(row[9]) || LEGACY_TIMESTAMP;

@@ -1,15 +1,17 @@
-// TrackWise Service Worker v5
+// TrackWise Service Worker v6
 // 1. /api/* and other sites are never touched: they always use the network.
 // 2. Pages come from the network. The last good copy is kept for offline launches,
 //    together with the exact JS and CSS files it needs.
 // 3. Built files in /assets/ have a content hash in their name, so they never change.
 
-const CACHE_NAME = 'trackwise-v5';
+const CACHE_NAME = 'trackwise-v6';
 const SHELL = '/index.html'; // one cache entry for every route
 const STATIC_ASSETS = [
   '/manifest.json',
   '/icon-192.png',
   '/icon-512.png',
+  '/icon-maskable-192.png',
+  '/icon-maskable-512.png',
   '/apple-touch-icon.png',
   '/favicon.svg',
 ];

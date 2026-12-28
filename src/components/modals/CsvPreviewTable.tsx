@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { DateField } from '../common/DateField';
 import { ArrowRightLeft, WandSparkles } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
 import { EntryType } from '../../types';
@@ -123,11 +124,11 @@ export const CsvPreviewTable: React.FC<CsvPreviewTableProps> = ({
                     {row.status === 'invalid_date' ? (
                       <span className="flex flex-col gap-1">
                         <span className="text-expense-text font-semibold">{row.rawDate || '(empty)'}</span>
-                        <input
-                          type="date"
-                          aria-label={`Correct date for ${row.title}`}
-                          onChange={(e) => onChange(row.index, { date: e.target.value })}
-                          className="p-1 bg-surface border border-expense-line rounded-lg text-fg"
+                        <DateField
+                          label={`Correct date for ${row.title}`}
+                          value={row.date ?? ''}
+                          onChange={(date) => onChange(row.index, { date })}
+                          className="min-h-[36px] px-2 bg-surface border border-expense-line rounded-lg text-fg"
                         />
                       </span>
                     ) : (

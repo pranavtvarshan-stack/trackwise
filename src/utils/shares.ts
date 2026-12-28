@@ -16,9 +16,9 @@ export function validSplits(tx: Pick<Transaction, 'type' | 'amount' | 'splits'>)
 
 export const owedTotal = (tx: Transaction): number => (tx.type === 'expense' ? total(tx.owed ?? []) : 0);
 
-/** The user's own part of an expense, or money that is really income. Transfers and paybacks are 0. */
+/** The user's own part of an expense, or money that is really income. Transfers, paybacks and loans are 0. */
 export function ownAmount(tx: Transaction): number {
-  if (tx.type === 'transfer' || (tx.type === 'income' && tx.settles)) return 0;
+  if (tx.type === 'transfer' || tx.loan || (tx.type === 'income' && tx.settles)) return 0;
   return tx.type === 'income' || !tx.owed ? tx.amount : Math.max(0, roundMoney(tx.amount - owedTotal(tx)));
 }
 

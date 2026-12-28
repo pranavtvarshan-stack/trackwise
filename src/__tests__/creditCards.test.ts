@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { billPayment, cardStatus, currentCycle, nextDueDate } from '../utils/creditCards';
+import { billPayment, cardBill, cardStatus, interestEstimate, currentCycle, nextDueDate } from '../utils/creditCards';
 import { ADJUSTMENT_CATEGORY, adjustmentTransaction, balanceAdjustment } from '../utils/reconcile';
 import { bump, computeAccountBalances, computeTotals } from '../utils/accounts';
 import { syncWithSheet } from '../services/googleSheetsService';
@@ -39,13 +39,37 @@ describe('card cycles', () => {
     ];
     const balance = computeAccountBalances([card, bank], txs).get('card')!;
     expect(cardStatus(card, balance, txs, TODAY)).toEqual({
-      used: 2400, available: 7600, utilization: 24, cycle: { start: '2026-12-16', end: '2027-01-15', spent: 500 }, dueDate: '2027-01-05',
+      used: 2400, extra: 0, available: 7600, utilization: 24, cycle: { start: '2026-12-16', end: '2027-01-15', spent: 500 }, dueDate: '2027-01-05',
     });
   });
   it('copes with a card in credit, over its limit, or without details', () => {
-    expect(cardStatus(card, 300, [], TODAY)).toMatchObject({ used: 0, utilization: 0 });
+    expect(cardStatus(card, 300, [], TODAY)).toMatchObject({ used: 0, extra: 300, available: 10300, utilization: 0 });
     expect(cardStatus(card, -12000, [], TODAY)).toMatchObject({ utilization: 120, available: -2000 });
-    expect(cardStatus(makeAccount('c', { type: 'credit_card' }), -50, [], TODAY)).toEqual({ used: 50 });
+    expect(cardStatus(makeAccount('c', { type: 'credit_card' }), -50, [], TODAY)).toEqual({ used: 50, extra: 0 });
+  });
+  it('follows a bill from statement to payment', () => {
+    const buy = makeTx({ accountId: 'card', amount: 10000, date: '2027-01-05' });
+    const pay = (amount: number, date: string) => makeTx({ accountId: 'hdfc', type: 'transfer', transferToAccountId: 'card', amount, date });
+    expect(cardBill(card, [buy], '2027-01-15')).toBeNull();
+    expect(cardBill(card, [buy], '2027-01-16')).toEqual({
+      statementDate: '2027-01-15', billed: 10000, paid: 0, remaining: 10000, dueDate: '2027-02-05', isOverdue: false,
+    });
+    const later = makeTx({ accountId: 'card', amount: 700, date: '2027-01-20' });
+    expect(cardBill(card, [buy, later, pay(2000, '2027-01-25')], '2027-02-06')).toMatchObject({ billed: 10000, paid: 2000, remaining: 8000, isOverdue: true });
+    expect(cardBill(card, [buy, pay(12000, '2027-01-25')], '2027-02-06')).toMatchObject({ paid: 10000, remaining: 0, isOverdue: false });
+    expect(cardBill({ ...card, statementDay: undefined }, [buy], '2027-02-06')).toBeNull();
+  });
+  it('estimates interest from the day of the purchase', () => {
+    const rated = { ...card, interestRate: 42 };
+    const txs = [
+      makeTx({ accountId: 'card', amount: 10000, date: '2027-01-05' }),
+      makeTx({ accountId: 'card', amount: 700, date: '2027-01-20' }),
+      makeTx({ accountId: 'hdfc', type: 'transfer', transferToAccountId: 'card', amount: 2000, date: '2027-02-05' }),
+    ];
+    const bill = cardBill(rated, txs, '2027-02-05')!;
+    expect(interestEstimate(rated, bill, txs, '2027-02-05')).toEqual({ soFar: 356.71, perDay: 9.21 });
+    expect(interestEstimate(rated, bill, txs, '2027-02-07')!.soFar).toBe(375.12);
+    expect(interestEstimate(card, bill, txs, '2027-02-05')).toBeNull();
   });
   it('prepares a payment from a bank account', () => {
     expect(billPayment(card, 2400, [cash, card, bank])).toMatchObject({ type: 'transfer', amount: 2400, accountId: 'hdfc', transferToAccountId: 'card' });

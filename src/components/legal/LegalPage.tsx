@@ -82,7 +82,8 @@ const Privacy: React.FC = () => (
       <p>
         Sign-in takes place on Google's own page. Small server functions on our web host exchange and renew Google
         sign-in tokens. The tokens pass through these functions but are not saved there: the long-lived token is kept in
-        a secure, HttpOnly cookie in your browser. Your financial records are never sent to these functions; your
+        a secure, HttpOnly cookie in your browser. If you add several Google accounts, each has its own cookie, and
+        their names, email addresses and pictures are kept in this browser so that you can switch. Your financial records are never sent to these functions; your
         browser sends them directly to Google.
       </p>
     </Section>

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useExpense } from '../../context/ExpenseContext';
 import { Account, AccountType } from '../../types';
 import { ACCOUNT_TYPE_LABELS } from '../../utils/accounts';
-import { roundMoney } from '../../utils/formatters';
+import { formatCurrency, roundMoney } from '../../utils/formatters';
 import { Dialog } from '../common/Dialog';
 import { FIELD_CLASS, LABEL_CLASS } from '../common/formStyles';
 
@@ -12,7 +12,7 @@ interface AccountFormProps {
 }
 
 export const AccountForm: React.FC<AccountFormProps> = ({ account, onClose }) => {
-  const { accounts, settings, addAccount, updateAccount } = useExpense();
+  const { accounts, accountBalances, settings, addAccount, updateAccount } = useExpense();
   const [name, setName] = useState(account?.name ?? '');
   const [type, setType] = useState<AccountType>(account?.type ?? 'bank');
   const [openingBalance, setOpeningBalance] = useState(String(account?.openingBalance ?? ''));
@@ -20,6 +20,7 @@ export const AccountForm: React.FC<AccountFormProps> = ({ account, onClose }) =>
   const [creditLimit, setCreditLimit] = useState(String(account?.creditLimit ?? ''));
   const [statementDay, setStatementDay] = useState(String(account?.statementDay ?? ''));
   const [dueDay, setDueDay] = useState(String(account?.dueDay ?? ''));
+  const [interestRate, setInterestRate] = useState(String(account?.interestRate ?? ''));
   const [error, setError] = useState('');
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -39,12 +40,21 @@ export const AccountForm: React.FC<AccountFormProps> = ({ account, onClose }) =>
     if (Object.values(days).some((d) => d !== undefined && !(Number.isInteger(d) && d >= 1 && d <= 31))) {
       return setError('The statement day and due day must be between 1 and 31.');
     }
+    const rate = optional(interestRate);
+    if (rate !== undefined && !(rate > 0 && rate <= 100)) return setError('Enter the interest rate as a percentage a year, up to 100, or leave it empty.');
+    // Bank, cash and wallet money cannot be below zero. An account that already is can still be renamed.
+    const before = account ? accountBalances.get(account.id) ?? 0 : 0;
+    const after = roundMoney(before + balance - (account?.openingBalance ?? 0));
+    if (!isCard && after < 0 && (after < before || account?.type === 'credit_card')) {
+      return setError(`Only a credit card can be below zero. This would leave the account at ${formatCurrency(after, settings.currency, true)}.`);
+    }
     const values = {
       name: cleanName,
       type,
       openingBalance: roundMoney(balance),
       creditLimit: limit === undefined ? undefined : roundMoney(limit),
       ...days,
+      interestRate: rate,
     };
     if (account) updateAccount(account.id, values);
     else addAccount({ ...values, isDefault });
@@ -134,6 +144,19 @@ export const AccountForm: React.FC<AccountFormProps> = ({ account, onClose }) =>
                   className={FIELD_CLASS}
                 />
               </div>
+            </div>
+            <div>
+              <label htmlFor="card-rate" className={LABEL_CLASS}>Interest rate (% a year)</label>
+              <input
+                id="card-rate"
+                type="number"
+                step="any"
+                value={interestRate}
+                onChange={(e) => setInterestRate(e.target.value)}
+                placeholder="e.g. 42"
+                className={FIELD_CLASS}
+              />
+              <p className="mt-1.5 text-xs text-fg-muted">It is on your card statement. For a monthly rate, multiply by 12.</p>
             </div>
             <p className="text-xs text-fg-muted">Optional. Days of the month when the statement is made and the payment is due.</p>
           </fieldset>

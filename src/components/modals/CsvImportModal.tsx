@@ -21,6 +21,8 @@ import { AccountSelect } from '../common/AccountSelect';
 import { FIELD_CLASS, LABEL_CLASS } from '../common/formStyles';
 import { RuleForm } from '../common/RuleForm';
 import { PaymentMethodSelect } from '../common/PaymentMethodSelect';
+import { AddMoneyDialog } from '../common/AddMoneyDialog';
+import { isOverdrawn } from '../../utils/funds';
 import { defaultPaymentMethodFor } from '../../utils/accounts';
 import { CsvPreviewTable } from './CsvPreviewTable';
 
@@ -53,7 +55,7 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({ isOpen, onClose 
   isOpen ? <CsvImport onClose={onClose} /> : null;
 
 const CsvImport: React.FC<{ onClose: () => void }> = ({ onClose }) => {
-  const { accounts, categories, rules, transactions, importTransactions, addRule } = useExpense();
+  const { accounts, accountBalances, categories, rules, transactions, importTransactions, addRule } = useExpense();
   const expenseCategories = categories.filter((c) => c.type !== 'income');
   const incomeCategories = categories.filter((c) => c.type !== 'expense');
 
@@ -70,6 +72,7 @@ const CsvImport: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   );
   // A rule being made from a row
   const [ruleDraft, setRuleDraft] = useState<{ key: number; pattern: string; categoryId: string } | null>(null);
+  const [isAddingMoney, setIsAddingMoney] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [importedCount, setImportedCount] = useState<number | null>(null);
 
@@ -211,6 +214,12 @@ const CsvImport: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             <p className="text-xs text-fg-muted">
               You can import this file again safely. Anything already added is recognised and skipped.
             </p>
+            {account && isOverdrawn(account, accountBalances.get(account.id) ?? 0) && (
+              <div role="alert" className="mx-auto max-w-md p-3 space-y-2 rounded-xl bg-warn-soft border border-warn-line text-xs font-semibold text-warn-text">
+                <p>{account.name} is now below zero, so some money is missing.</p>
+                <button type="button" onClick={() => setIsAddingMoney(true)} className="btn btn-secondary">Add money</button>
+              </div>
+            )}
             <button type="button" onClick={onClose} className="btn btn-primary mt-2">
               Done
             </button>
@@ -442,6 +451,14 @@ const CsvImport: React.FC<{ onClose: () => void }> = ({ onClose }) => {
           </>
         )}
       </div>
+      {isAddingMoney && account && (
+        <AddMoneyDialog
+          accountId={account.id}
+          needed={-(accountBalances.get(account.id) ?? 0)}
+          onAdded={() => setIsAddingMoney(false)}
+          onClose={() => setIsAddingMoney(false)}
+        />
+      )}
     </div>
   );
 };

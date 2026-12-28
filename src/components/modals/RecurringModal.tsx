@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { DateField } from '../common/DateField';
 import { X } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
 import { optionDot } from '../common/optionDot';
@@ -275,13 +276,7 @@ export const RecurringModal: React.FC<RecurringModalProps> = ({
               <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
                 Next Due Date *
               </label>
-              <input
-                type="date"
-                value={nextDueDate}
-                onChange={(e) => setNextDueDate(e.target.value)}
-                className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
-                required
-              />
+              <DateField label="Next due date" value={nextDueDate} onChange={setNextDueDate} />
             </div>
           </div>
 

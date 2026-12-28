@@ -23,7 +23,7 @@ import { PageSkeleton } from './components/common/PageSkeleton';
 import { computeSyncFingerprint } from './services/sheets/schema';
 import { Transaction } from './types';
 import { TransactionDraft } from './utils/duplicate';
-import { WifiOff, AlertTriangle } from 'lucide-react';
+import { WifiOff, AlertTriangle, Loader2 } from 'lucide-react';
 
 const FOCUS_SYNC_THROTTLE_MS = 15_000; // At most once every 15 seconds
 
@@ -41,7 +41,8 @@ function useSplashDismissal() {
 }
 
 const MainApp: React.FC = () => {
-  const { user, isOfflineMode, performSync, isTokenExpired, reconnectSync, syncInfo, dismissSyncNotice } = useGoogleAuth();
+  const { user, isOfflineMode, performSync, isTokenExpired, reconnectSync, syncInfo, dismissSyncNotice, isAuthenticating, isSwitching, authError, clearAuthError } =
+    useGoogleAuth();
   const {
     isExportModalOpen,
     closeExportModal,
@@ -224,6 +225,16 @@ const MainApp: React.FC = () => {
     setDraft(null);
   };
 
+  // The page is about to reload with the other account
+  if (isSwitching || (user && isAuthenticating)) {
+    return (
+      <div role="status" className="min-h-screen bg-canvas text-fg flex flex-col items-center justify-center gap-3 p-6">
+        <Loader2 size={28} className="animate-spin text-accent-text" aria-hidden="true" />
+        <p className="text-sm font-semibold">Opening your account…</p>
+      </div>
+    );
+  }
+
   // If user is neither logged in nor in offline mode, show the entry gate Login Portal
   if (!user && !isOfflineMode) {
     return <LoginPortal />;
@@ -245,6 +256,7 @@ const MainApp: React.FC = () => {
       )}
 
       {storageError && <Notice tone="error" messages={[storageError]} />}
+      {user && authError && <Notice tone="error" messages={[authError]} onDismiss={clearAuthError} />}
       {user && syncInfo.errorMessage && (
         <Notice
           tone="error"
@@ -308,6 +320,7 @@ const MainApp: React.FC = () => {
             onOpenAddModal={() => openAdd()}
             onNavigateToTab={(tab) => setActiveTab(tab)}
             onEditTransaction={handleEditTransaction}
+            onOpenDraft={(values) => openAdd(values)}
           />
         )}
 
@@ -326,7 +339,7 @@ const MainApp: React.FC = () => {
 
         {isDataReady && activeTab === 'goals' && <GoalsManager />}
 
-        {isDataReady && activeTab === 'recurring' && <RecurringManager />}
+        {isDataReady && activeTab === 'recurring' && <RecurringManager onOpenDraft={(values) => openAdd(values)} />}
 
         {isDataReady && activeTab === 'analytics' && <AnalyticsReports />}
 

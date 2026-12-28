@@ -268,7 +268,8 @@ export function deleteAccountAndReassign<T extends AccountData>(
       if (tx.type !== 'transfer') return bump(tx, moved(tx.paymentMethod), now);
       const from = move(tx.accountId);
       const to = move(tx.transferToAccountId ?? targetId);
-      return from === to
+      // Money set aside for a goal may stay in one account, so that one is kept
+      return from === to && !tx.goalId
         ? bump(tx, { isDeleted: true }, now)
         : bump(tx, { accountId: from, transferToAccountId: to }, now);
     }),
@@ -327,6 +328,7 @@ export function computeAccountActivity(transactions: Transaction[]): Map<string,
   for (const tx of transactions) {
     if (tx.isDeleted) continue;
     if (tx.type === 'transfer') {
+      if (tx.accountId === tx.transferToAccountId) continue; // set aside for a goal; nothing moved
       add(tx.accountId, 'transferOut', tx.amount);
       if (tx.transferToAccountId) add(tx.transferToAccountId, 'transferIn', tx.amount);
     } else {

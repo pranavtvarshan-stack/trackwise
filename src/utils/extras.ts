@@ -1,4 +1,4 @@
-import { Account, OwedShare, RecurringTransaction, SplitPart, Transaction } from '../types';
+import { Account, OwedShare, RecurringTransaction, SkippedCycles, SplitPart, Transaction } from '../types';
 
 /**
  * Optional fields added after v2.0. They travel in their own "Details" tab, because adding columns
@@ -6,16 +6,16 @@ import { Account, OwedShare, RecurringTransaction, SplitPart, Transaction } from
  * so an older app version that edits a record without knowing about them cannot erase them.
  */
 export type ExtrasKind = 'transaction' | 'recurring' | 'account';
-export type Extras = Pick<Transaction, 'splits' | 'owed' | 'settles'> &
-  Pick<RecurringTransaction, 'transferToAccountId'> &
-  Pick<Account, 'creditLimit' | 'statementDay' | 'dueDay'>;
+export type Extras = Pick<Transaction, 'splits' | 'owed' | 'settles' | 'goalId' | 'goalOut' | 'loan'> &
+  Pick<RecurringTransaction, 'transferToAccountId' | 'skip'> &
+  Pick<Account, 'creditLimit' | 'statementDay' | 'dueDay' | 'interestRate'>;
 
 type WithExtras = Transaction | RecurringTransaction | Account;
 
 const KEYS: Record<ExtrasKind, (keyof Extras)[]> = {
-  transaction: ['splits', 'owed', 'settles'],
-  recurring: ['transferToAccountId'],
-  account: ['creditLimit', 'statementDay', 'dueDay'],
+  transaction: ['splits', 'owed', 'settles', 'goalId', 'goalOut', 'loan'],
+  recurring: ['transferToAccountId', 'skip'],
+  account: ['creditLimit', 'statementDay', 'dueDay', 'interestRate'],
 };
 
 const text = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v : undefined);
@@ -23,6 +23,8 @@ const positive = (v: unknown): number | undefined =>
   typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined;
 const dayOfMonth = (v: unknown): number | undefined =>
   typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 31 ? v : undefined;
+
+const isoDate = (v: unknown): string | undefined => (typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v) ? v : undefined);
 
 function list<T>(v: unknown, read: (item: Record<string, unknown>) => T | null): T[] | undefined {
   if (!Array.isArray(v)) return undefined;
@@ -43,10 +45,20 @@ const READ: { [K in keyof Required<Extras>]: (v: unknown) => Extras[K] } = {
       return id && person && amount ? { id, person, amount } : null;
     }),
   settles: text,
+  loan: text,
+  goalId: text,
+  goalOut: (v) => (v === true ? true : undefined),
+  skip: (v): SkippedCycles | undefined => {
+    if (!v || typeof v !== 'object') return undefined;
+    const { from, to, cycles } = v as Record<string, unknown>;
+    const [start, end, count] = [isoDate(from), isoDate(to), positive(cycles)];
+    return start && end && count ? { from: start, to: end, cycles: Math.floor(count) } : undefined;
+  },
   transferToAccountId: text,
   creditLimit: positive,
   statementDay: dayOfMonth,
   dueDay: dayOfMonth,
+  interestRate: positive,
 };
 
 export function kindOf(record: object): ExtrasKind | null {

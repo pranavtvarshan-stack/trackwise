@@ -7,7 +7,7 @@ import { Dialog } from '../common/Dialog';
 
 export const DisconnectSection: React.FC = () => {
   const { exportJSON } = useExpense();
-  const { user, accessToken } = useGoogleAuth();
+  const { user, accessToken, accounts } = useGoogleAuth();
   const [isOpen, setIsOpen] = useState(false);
   const [isWorking, setIsWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -16,7 +16,7 @@ export const DisconnectSection: React.FC = () => {
     setIsWorking(true);
     setError(null);
     try {
-      await disconnectAndClearLocalData(Boolean(user), accessToken);
+      await disconnectAndClearLocalData(Boolean(user) || accounts.length > 0, accessToken);
     } catch (err) {
       console.error('[TrackWise] Could not clear local data:', err);
       setIsWorking(false);
@@ -46,7 +46,11 @@ export const DisconnectSection: React.FC = () => {
           <div className="text-xs text-fg-muted space-y-2.5 leading-relaxed">
             <p>This will:</p>
             <ul className="list-disc pl-5 space-y-1">
-              <li>remove TrackWise's access to your Google account, on every device</li>
+              <li>
+                {accounts.length > 1
+                  ? `remove TrackWise's access to all ${accounts.length} Google accounts signed in here, on every device`
+                  : "remove TrackWise's access to your Google account, on every device"}
+              </li>
               <li>erase all TrackWise data in this browser, for everyone who has used it here</li>
             </ul>
             <p>

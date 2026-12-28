@@ -13,7 +13,7 @@ import {
   Plus
 } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
-import { formatCurrency, formatDateDisplay, formatPercentage } from '../../utils/formatters';
+import { formatCurrency, formatDateDisplay, formatPercentage, roundMoney } from '../../utils/formatters';
 import { DateRangePreset, Transaction } from '../../types';
 import { AccountFilter } from '../common/AccountFilter';
 import { CategoryIcon } from '../common/CategoryIcon';
@@ -21,6 +21,11 @@ import { useTransactionDisplay } from '../common/useTransactionDisplay';
 import { computeAccountActivity } from '../../utils/accounts';
 import { categoryShares, inCategory, ownAmount, spendByCategory } from '../../utils/shares';
 import { monthBudget, monthSpending } from '../../utils/budgets';
+import { goalFlow } from '../../utils/goals';
+import { TransactionDraft } from '../../utils/duplicate';
+import { BorrowedMoney } from '../common/BorrowedMoney';
+import { CardBillAlerts } from '../common/CardBillAlerts';
+import { BillAlerts } from '../common/BillAlerts';
 import { PendingSettlements } from '../common/PendingSettlements';
 import { AccountStrip } from './AccountStrip';
 import { BalanceTrend } from './BalanceTrend';
@@ -48,6 +53,8 @@ interface OverviewDashboardProps {
   onOpenAddModal: () => void;
   onNavigateToTab: (tab: string) => void;
   onEditTransaction: (tx: Transaction) => void;
+  /** Opens the form for a new transaction with these values filled in. */
+  onOpenDraft: (draft: TransactionDraft) => void;
 }
 
 const DATE_RANGE_OPTIONS: { id: DateRangePreset; label: string }[] = [
@@ -62,6 +69,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
   onOpenAddModal,
   onNavigateToTab,
   onEditTransaction,
+  onOpenDraft,
 }) => {
   const { 
     filteredTransactions, 
@@ -80,10 +88,19 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
     accounts,
     accountBalances,
     totalBalance,
-    accountTransactions
+    accountTransactions,
+    goalFunds,
+    reserved
   } = useExpense();
   const display = useTransactionDisplay();
   const balance = filters.accountId === 'all' ? totalBalance : accountBalances.get(filters.accountId) ?? 0;
+
+  // Only for all accounts, because one account's income and spending say little about its savings
+  const { added: intoGoals, paid: paidByGoals } =
+    filters.accountId === 'all' ? goalFlow(goalFunds, filteredTransactions) : { added: 0, paid: 0 };
+  // Paying from a goal is spending, but it leaves the regular money alone
+  const leftOver = roundMoney(netSavings - intoGoals + paidByGoals);
+  const kept = filters.accountId === 'all' ? [...reserved.values()].reduce((sum, n) => sum + n, 0) : reserved.get(filters.accountId) ?? 0;
 
   // Category map
   const categoryMap = useMemo(() => {
@@ -183,11 +200,11 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
 
   // Derived filtered transaction sets for expansions
   const incomeTransactions = useMemo(() => {
-    return filteredTransactions.filter((tx) => tx.type === 'income' && !tx.settles);
+    return filteredTransactions.filter((tx) => tx.type === 'income' && !tx.settles && !tx.loan);
   }, [filteredTransactions]);
 
   const expenseTransactions = useMemo(() => {
-    return filteredTransactions.filter((tx) => tx.type === 'expense');
+    return filteredTransactions.filter((tx) => tx.type === 'expense' && !tx.loan);
   }, [filteredTransactions]);
 
   const topCategoryTransactions = useMemo(() => {
@@ -334,6 +351,36 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
               {formatCurrency(balance, settings.currency, settings.showDecimals)}
             </span>
           </span>
+          {(intoGoals !== 0 || paidByGoals !== 0) && (
+            <span className="block mt-1 pt-1 border-t border-fg/10">
+              {intoGoals !== 0 && (
+                <span className="block truncate">
+                  {intoGoals > 0 ? 'Put into goals' : 'Taken from goals'}{' '}
+                  <span className="font-semibold text-fg">{formatCurrency(Math.abs(intoGoals), settings.currency, settings.showDecimals)}</span>
+                </span>
+              )}
+              {paidByGoals > 0 && (
+                <span className="block truncate">
+                  Paid from goals{' '}
+                  <span className="font-semibold text-fg">{formatCurrency(paidByGoals, settings.currency, settings.showDecimals)}</span>
+                </span>
+              )}
+              <span className="block truncate">
+                Left over{' '}
+                <span className={`font-semibold ${leftOver < 0 ? 'text-expense-text' : 'text-fg'}`}>
+                  {formatCurrency(leftOver, settings.currency, settings.showDecimals)}
+                </span>
+              </span>
+            </span>
+          )}
+          {kept > 0 && (
+            <span className="block truncate">
+              Free to spend{' '}
+              <span className={`font-semibold ${balance < kept ? 'text-expense-text' : 'text-fg'}`}>
+                {formatCurrency(balance - kept, settings.currency, settings.showDecimals)}
+              </span>
+            </span>
+          )}
         </StatCard>
 
         <StatCard
@@ -626,8 +673,12 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
         </div>
       )}
 
+      <CardBillAlerts onOpenDraft={onOpenDraft} />
+      <BillAlerts onOpenDraft={onOpenDraft} />
+
       <AccountStrip onManageAccounts={() => onNavigateToTab('accounts')} />
 
+      <BorrowedMoney />
       <PendingSettlements />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

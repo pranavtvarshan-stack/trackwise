@@ -100,17 +100,17 @@ c:\Users\kitch\OneDrive\Documents\Expense Tracker\
 ├── vitest.config.ts                  # Unit test configuration
 │
 ├── api/auth/                         # Vercel serverless functions
-│   ├── exchange.ts                   # Exchanges the OAuth code, sets the HttpOnly refresh cookie
-│   ├── refresh.ts                    # Issues a fresh access token from the cookie
-│   └── logout.ts                     # Revokes the token and ends the session
+│   ├── exchange.ts                   # Exchanges the OAuth code, sets the account's HttpOnly refresh cookie
+│   ├── refresh.ts                    # Issues a fresh access token from the account's cookie
+│   └── logout.ts                     # Revokes the token and ends one session, or all of them
 │
 ├── public/                           # Static production assets
 │   ├── apple-touch-icon.png          # iOS home screen web-clip icon
 │   ├── favicon.svg                   # Vector SVG browser tab favicon
-│   ├── icon-192.png                  # Standard 192x192 PWA launcher icon
-│   ├── icon-512.png                  # High-density 512x512 PWA splash icon
+│   ├── icon-192.png, icon-512.png    # PWA icons with rounded corners
+│   ├── icon-maskable-*.png           # The same icons to the edge, which Android cuts to its own shape
 │   ├── manifest.json                 # Web App Manifest (PWA installation metadata)
-│   └── sw.js                         # Service Worker v5 (/api bypass, fresh HTML, offline copy of the app)
+│   └── sw.js                         # Service Worker v6 (/api bypass, fresh HTML, offline copy of the app)
 │
 └── src/                              # Application source tree
     ├── App.tsx                       # Tab and legal-page routing, sync triggers, notices
@@ -136,7 +136,7 @@ c:\Users\kitch\OneDrive\Documents\Expense Tracker\
     │   ├── legal/                    # LegalPage (/privacy and /terms), LegalLinks
     │   ├── modals/                   # Transaction, Recurring, Budget, Export, CsvImport, CsvPreviewTable, QuickEntryBox,
     │   │                             #   ShareFields, MonthlySummarySheet
-    │   ├── recurring/                # RecurringManager, CatchUpDialog
+    │   ├── recurring/                # RecurringManager, CatchUpDialog, SkipDialog
     │   ├── settings/                 # SettingsView, RulesManager, DisconnectSection
     │   └── transactions/             # TransactionList, MoveTransactionsDialog, BulkActionDialogs
     │
@@ -165,16 +165,19 @@ c:\Users\kitch\OneDrive\Documents\Expense Tracker\
         ├── backup.ts                 # JSON backup and restore
         ├── categoryRules.ts          # Rules that choose a category from the text
         ├── creditCards.ts            # Statement cycle, due date, credit used
+        ├── billForecast.ts           # Accounts that cannot cover their next bills
         ├── csvImport.ts              # CSV parsing, type detection, duplicate checks
         ├── dates.ts                  # Strict date parsing
         ├── duplicate.ts              # Copying a transaction
         ├── extras.ts                 # Fields kept in the Details tab
         ├── filters.ts                # Amount range and receipt filters
         ├── formatters.ts             # Currency, dates, hidden amounts, payment method labels
-        ├── goals.ts                  # Savings goal progress
+        ├── funds.ts                  # Warnings about low balances, goal money and card limits
+        ├── goals.ts                  # Money held by goals, and progress
         ├── ics.ts                    # Calendar file for bills
         ├── idbStorage.ts             # IndexedDB per user, upgrades, sample data, wipe
         ├── insights.ts               # Balance trend, month comparison, tags and payees
+        ├── loans.ts                  # Money borrowed from people
         ├── monthlySummary.ts         # Figures for the printed summary
         ├── quickEntryParser.ts       # Short text and bank messages
         ├── reconcile.ts              # Balance adjustments
@@ -245,6 +248,7 @@ flowchart TD
    - A module-level `redeemedCodeSet` (`Set<string>`) guarantees that React 18 `<StrictMode>` double-mounting will **never** trigger duplicate `/api/auth/exchange` calls for the same single-use authorization code.
    - `/api/auth/exchange` exchanges the code with Google's token endpoint (`https://oauth2.googleapis.com/token`) using server-side `GOOGLE_CLIENT_SECRET`.
    - The returned `refresh_token` is saved in an **`HttpOnly; Secure; SameSite=Lax; Path=/api/auth`** cookie (max-age 180 days) rather than being exposed to browser JavaScript.
+   - Each account has its own cookie, `trackwise_refresh_token_<Google user ID>`. The browser says which account it wants. A cookie without an ID, from before there were several accounts, is moved to the right name the first time it is used, after checking with Google whose it is.
    - The ephemeral `access_token` is returned to the client and silently refreshed via `/api/auth/refresh` whenever `Date.now() >= expiresAt - 60000`, removing hourly reconnect banners entirely.
 
 3. **Native iOS 16.4+ & Android PWA Authentication Architecture**:
@@ -305,7 +309,8 @@ Runs on every load and only touches records without an account, so it is safe to
 | `trackwise_theme` | Theme read before React mounts |
 | `trackwise_init_<namespace>` | Prevents sample data from being added twice in offline mode |
 | `trackwise_dismiss_ios_tip` | Hides the iOS install tip |
-| `trackwise_auth_user` | Cached Google profile |
+| `trackwise_auth_user` | Google profile of the open account |
+| `trackwise_saved_accounts` | Everyone signed in on this device: profile, linked Sheet and last sync. No tokens |
 | `trackwise_auth_token` | Short-lived Google access token |
 | `trackwise_auth_expires_at` | Access token expiry (epoch ms) |
 | `trackwise_offline_mode` | Whether the user chose offline mode |
@@ -313,10 +318,10 @@ Runs on every load and only touches records without an account, so it is safe to
 | `trackwise_last_sync` | Time of the last completed sync |
 | `trackwise_custom_google_client_id` | Legacy fallback client ID |
 | `trackwise_adopt_guest` | Set when an offline user signs in, so their offline data moves into the account |
-| `trackwise_logout_pending` | Sign-out could not reach the server; finished on the next visit |
+| `trackwise_logout_pending` | Sign-out could not reach the server; finished on the next visit. Holds account IDs, or `true` for everyone |
 | `trackwise_oauth_pkce` | PKCE verifier and CSRF state, valid for 10 minutes |
 
-The refresh token is not in browser storage. It is kept in the `trackwise_refresh_token` HttpOnly cookie.
+The refresh tokens are not in browser storage. Each is kept in an HttpOnly cookie, `trackwise_refresh_token_<Google user ID>`.
 
 ### 5.2 Google Sheets 12-Tab Workbook Schema
 
@@ -426,9 +431,9 @@ Expenses that use a custom payment method appear in neither view, but are always
 These tabs are created when missing. No existing tab gained, lost or moved a column.
 - **`Rules`**: `ID`, `Pattern`, `Category ID`, `Created At`, `Updated At`, `Is Deleted`, `Rev`.
 - **`Goals`**: one row per savings goal, with the same revision columns.
-- **`Details`**: `ID`, `Kind`, `Record ID`, `Data`, `Updated At`, `Is Deleted`, `Rev`. `Data` is JSON with the newer fields of a transaction (`splits`, `owed`, `settles`), a recurring item (`transferToAccountId`) or an account (`creditLimit`, `statementDay`, `dueDay`). It has its own revision (`extraRev`), so an older app version that edits the record cannot erase these fields.
+- **`Details`**: `ID`, `Kind`, `Record ID`, `Data`, `Updated At`, `Is Deleted`, `Rev`. `Data` is JSON with the newer fields of a transaction (`splits`, `owed`, `settles`, `goalId`, `goalOut`, `loan`), a recurring item (`transferToAccountId`, `skip`) or an account (`creditLimit`, `statementDay`, `dueDay`, `interestRate`). It has its own revision (`extraRev`), so an older app version that edits the record cannot erase these fields.
 
-Older app versions ignore the three tabs. They skip recurring transfers as unreadable rows, and show the overall cap as a budget with no known category.
+Older app versions ignore the three tabs. They skip recurring transfers, and goal contributions within one account, as unreadable rows. They show only the starting amount of a goal, count borrowed money as income and repayments as spending, and show the overall cap as a budget with no known category.
 
 ---
 
@@ -473,10 +478,38 @@ Older app versions ignore the three tabs. They skip recurring transfers as unrea
 
 ### 6.4 Recurring Bills & Subscriptions (`src/components/recurring/RecurringManager.tsx` & `RecurringModal.tsx`)
 - **Frequency Scheduling**: Supports `daily`, `weekly`, `monthly`, and `yearly` recurrences with due-date countdowns and header overdue badges.
-- **Logging**: Mark Paid logs one cycle, and Skip moves the due date on without logging. When several cycles are overdue, the user chooses one or all. Nothing is logged automatically.
+- **Logging**: Mark Paid logs one cycle. When several cycles are overdue, the user chooses one or all. Nothing is logged automatically.
+- **Skip**: Moves the due date on by 1 to 99 cycles without logging. The card shows how many were skipped, with Undo. From 3 days before the bill returns, the page offers Keep, Skip more or Pause.
+- **Pause**: Stops a bill until it is resumed. It then starts from its next due date, so the paused months are not overdue.
+- **Not enough money for bills** (`utils/billForecast.ts`, also on the dashboard): follows each account except cards through its recurring items for 30 days, in date order. Goal money is left out, and expected recurring income is counted and mentioned.
+- **Limits**: Reminders appear only while the app is open. Skipping or pausing does not stop a real autopay.
 - **Transfers**: A recurring item can be a transfer, such as a card payment.
 - **Export to Calendar**: An `.ics` file with a repeating event per active bill and a reminder at 9 am the day before. It is a copy, so it must be exported again after bills change.
 - **Full Cloud Sync**: Syncs bidirectionally with the dedicated `'Recurring Bills'` Google Sheet tab across devices.
+
+#### Savings goals (`src/components/goals`, `utils/goals.ts`)
+- **What a goal holds** is worked out from transactions and never stored: a transfer with `goalId` adds money, one with `goalOut` as well takes it out, and an expense with `goalId` was paid from the goal. `currentAmount` is only the starting amount, kept in `linkedAccountId`.
+- **Contributions** ask for the account the money comes from and the account it is saved in. If they are the same, nothing moves and that part is only reserved.
+- **Free to spend** is the balance minus goal money. Net Savings also shows what was put into goals, paid from goals, and left over.
+- **Deleting a goal** turns its money into regular savings, either where it is or moved to another account.
+
+#### Dates (`common/DateField.tsx`)
+Every date field uses the app's own calendar, because the browser's cannot be styled or kept inside the screen. It opens under the field on a computer and at the bottom of the screen on a phone, and works with the arrow keys, Page Up/Down, Enter and Escape.
+
+#### Not enough money (`utils/funds.ts`, `common/FundsGate.tsx`)
+- **Refused**: anything that takes a bank, cash or wallet account below zero, or a card over its limit. This covers transactions, transfers, goals, bills, repayments, and moving or deleting entries. Deleting checks only for accounts below zero. A change that does not make an account worse is always allowed.
+- **Ways to fix it**: `FundsGate` offers Add money, Pay with a card that has room, and Change account. It works from live balances and saves by itself once they are enough. If all accounts together are not enough, it says how much is still missing.
+- **Add money** (`common/AddMoneyDialog.tsx`): from one or several accounts, as income, as borrowed money, or in the opening balance.
+- **Goal money** is never counted as free. Spending it asks first.
+- **Not refused**: CSV import, sync, restoring a backup, deleting an account, and interest or fees on a card, because these record what has already happened. An account below zero is labelled and offers Add money.
+
+#### Borrowed money (`utils/loans.ts`, `common/BorrowedMoney.tsx`)
+Borrowing is an income entry with `loan` set to the person's name, and repaying is an expense entry with the same name. Both change the balance, and neither counts as income or spending.
+
+#### Credit cards (`utils/creditCards.ts`)
+- A card shows what is owed and what can still be spent. Paying more than is owed leaves extra money, which is spent before the limit.
+- **Bill**: what was owed on the last statement day, less what has been paid since. The dashboard and Bills page show it from 7 days before the due date, and after it if it is late.
+- **Interest** is only estimated, from the yearly rate and the days each billed purchase was owed. The real charge is entered with Add interest or fee, and goes to the category `Interest & Fees`.
 
 ### 6.5 Financial Analytics & Reporting (`src/components/analytics/AnalyticsReports.tsx`)
 - **Account Summary**: Income, expenses, transfers in and out, and current balance per account, with a combined row.
@@ -486,7 +519,8 @@ Older app versions ignore the three tabs. They skip recurring transfers as unrea
 
 ### 6.6 Header, Navigation & Resilient Avatars (`src/components/layout/Header.tsx` & `Navbar.tsx`)
 - **Cloud Sync Status Pill**: Displays live states (`Synced`, `Syncing...`, `Not synced` with a retry, `Reconnect` on token expiry, or `Sign in to Backup` in offline mode).
-- **Resilient Google Profile Avatars**: Renders user photos with `referrerPolicy="no-referrer"` (preventing Google CDN `403` blocks) and automatic `onError` fallback to an initial badge in both `Header.tsx` and `SettingsView.tsx`.
+- **Resilient Google Profile Avatars**: Renders user photos with `referrerPolicy="no-referrer"` (preventing Google CDN `403` blocks) and automatic `onError` fallback to an initial badge in `common/AccountAvatar.tsx`.
+- **Accounts** (`AccountMenu.tsx`, `services/savedAccounts.ts`): The profile menu switches between the Google accounts signed in on the device, adds another, and signs out of one or all. Each account keeps its own data, Sheet and session. Switching reloads the page, and other open tabs follow, so nothing of one person can reach another's Sheet. It also works offline. If an account's session has expired, it opens with its local data and offers Reconnect. Settings such as the currency and theme are shared on the device.
 - **Hide Amounts**: The eye button shows `₹••••` in place of amounts. Exports, and amounts being typed or imported, are not masked.
 - **Navigation**: From 1024 px wide, a floating icon rail lists every page. Below that, a bottom bar holds Home, Ledger, the add button, Budgets and More. **More** opens Accounts, Goals, Subscriptions & Bills, Analytics & Insights, and Settings.
 - **Global Shortcuts**: Keyboard shortcuts (`N` or `Ctrl/Cmd+K`) open the Add Transaction modal from anywhere.
@@ -496,7 +530,7 @@ Older app versions ignore the three tabs. They skip recurring transfers as unrea
 - **Currency and Dates**: Nine currencies and six date formats. Changing the currency does not convert amounts.
 - **Locked Production OAuth Config**: The custom Client ID input is intentionally omitted from Settings UI so users cannot break cloud sync by misconfiguring credentials.
 - **Wipe Data**: Deletes all transactions, budgets, recurring items and goals, on this device and in the Sheet. Accounts and categories are kept, and every opening balance is reset to 0.
-- **Disconnect Google & Clear Local Data**: After confirmation, revokes Google access, erases every user's TrackWise data in the browser, and reloads all open tabs. The Sheet and receipt files stay in the user's Drive. If Google does not confirm the revocation, the login screen links to the Google permissions page.
+- **Disconnect Google & Clear Local Data**: After confirmation, revokes Google access for every account signed in there, erases every user's TrackWise data in the browser, and reloads all open tabs. The Sheet and receipt files stay in the user's Drive. If Google does not confirm the revocation, the login screen links to the Google permissions page.
 - **Sample Data**: Added only in offline mode, never for a signed-in user.
 
 ### 6.8 CSV Import Pipeline (`src/utils/csvImport.ts`, `CsvImportModal.tsx`)
@@ -678,7 +712,7 @@ Structured for zero-configuration continuous deployment on [Vercel](https://verc
 - [x] **Feature batch** (on `v2-feature-batch`, not yet deployed): bulk actions, category rules, recurring transfers and catch-up, duplicate, quick entry, credit cards, reconciliation, goals, splits and shares, budget cap, new insights, hidden amounts, more filters, calendar and PDF export, currencies and date formats.
 - [x] **PWA Optimization & Service Worker**:
   - Service Worker with strict network-only bypass for all `/api/*` endpoints.
-  - Clean PNG icons (`icon-192.png`, `icon-512.png`, `apple-touch-icon.png`) declared with separate `any` and `maskable` purposes, preventing launcher icon corruption on Android and iOS.
+  - PNG icons with separate files for `any` and `maskable`. Android builds its opening screen from the manifest's name, icon and `background_color`, which match the splash in `index.html`.
   - Removed static GIS script tag from `index.html`.
 
 ### 8.2 Production Deployment & Credentials Checklist
@@ -692,7 +726,7 @@ Structured for zero-configuration continuous deployment on [Vercel](https://verc
 
 ### 8.3 Status Check: December 29, 2026
 - `npm run build` (TypeScript check and Vite build) passes.
-- `npm test` passes: 289 tests covering balances, budgets, splits, goals, cards, recurring items, quick entry, calendar and summary exports, currencies, transfers, migration, payment method rules, bulk actions and undo, crash backups, CSV import, Sheet reading and writing, merging, and full sync cycles against a fake Google API.
+- `npm test` passes: 338 tests covering sign-in sessions, account switching, balances, budgets, splits, goals, funds warnings, bill forecasts, cards, recurring items, quick entry, calendar and summary exports, currencies, transfers, migration, payment method rules, bulk actions and undo, crash backups, CSV import, Sheet reading and writing, merging, and full sync cycles against a fake Google API.
 - The main flows were also checked in Microsoft Edge with a simulated Google backend. Sign-in, sync, Drive uploads and token revocation have **not** been tested against real Google services.
 - Offline launch, updating to a new release, bulk move and crash recovery were checked in Microsoft Edge on Windows, not on a phone.
 
@@ -700,13 +734,13 @@ Structured for zero-configuration continuous deployment on [Vercel](https://verc
 
 **Sync**
 - [ ] **Mixed versions:** a device still running the two-wallet version does not understand accounts or transfers. Update every device before adding accounts.
-- [ ] **Newer fields:** update every device before using recurring transfers. An older version skips them.
+- [ ] **Newer fields:** update every device before using recurring transfers or goal contributions. An older version skips recurring transfers and does not count money added to goals.
 - [ ] **Bills due on the 29th to 31st:** when logged one at a time, the due date can stay on the shorter month's last day.
 - [ ] **Sample data from earlier versions:** samples that an earlier version already merged into a user's Sheet are not removed automatically.
 
 **Launch requirements**
 - [ ] Export a JSON backup and copy the Google Sheet before deploying. Older versions cannot open the upgraded database.
-- [ ] Test sign-in, sync, receipt upload and disconnect with a real Google account.
+- [ ] Test sign-in, sync, receipt upload, switching between two accounts, and disconnect with real Google accounts.
 - [ ] Confirm the support email address works, and have the privacy policy and terms reviewed.
 - [ ] Check the OAuth consent screen's publishing status and branding.
 - [ ] Require the CI check before merging to `main` in GitHub. CI reports failures, but does not stop Vercel from deploying by itself.

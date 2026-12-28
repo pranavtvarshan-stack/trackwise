@@ -1,7 +1,33 @@
 import { disableWrites, eraseDatabase, wipeDatabase } from '../utils/idbStorage';
 
-/** Set when the server could not be reached to end the session, so the next visit must not restore it. */
+/**
+ * Set when the server could not be reached to end a session, so the next visit must not restore it.
+ * Holds the IDs of those accounts, or 'true' for everyone.
+ */
 export const LOGOUT_PENDING_KEY = 'trackwise_logout_pending';
+const EVERYONE = 'true';
+
+export function readPendingLogouts(): 'all' | string[] {
+  const value = localStorage.getItem(LOGOUT_PENDING_KEY);
+  if (value === EVERYONE) return 'all';
+  return value ? value.split(',') : [];
+}
+
+/** Without an account: everyone. */
+export function addPendingLogout(account?: string): void {
+  const pending = readPendingLogouts();
+  if (pending === 'all') return;
+  localStorage.setItem(LOGOUT_PENDING_KEY, account ? [...new Set([...pending, account])].join(',') : EVERYONE);
+}
+
+/** Without an account: everyone. */
+export function clearPendingLogout(account?: string): void {
+  const pending = readPendingLogouts();
+  const left = account && pending !== 'all' ? pending.filter((id) => id !== account) : [];
+  if (left.length > 0) localStorage.setItem(LOGOUT_PENDING_KEY, left.join(','));
+  else localStorage.removeItem(LOGOUT_PENDING_KEY);
+}
+
 /** Tells the login screen, after the reload, how disconnecting went. */
 const RESULT_KEY = 'trackwise_disconnect_result';
 export type DisconnectResult = 'done' | 'not_revoked';
@@ -17,13 +43,23 @@ export function listenForDisconnect(): void {
   });
 }
 
-/** Ends the server session and revokes Google access. The access token is a fallback for a missing cookie. */
-export async function endGoogleSession(accessToken: string | null): Promise<{ ended: boolean; revoked: boolean }> {
+/**
+ * Ends one account's server session, or everyone's, and revokes Google access.
+ * The access token is a fallback for a missing cookie.
+ */
+export async function endGoogleSession(
+  accessToken: string | null,
+  account?: string
+): Promise<{ ended: boolean; revoked: boolean }> {
   try {
     const res = await fetch('/api/auth/logout', {
       method: 'POST',
       credentials: 'include',
-      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+      headers: {
+        'Content-Type': 'application/json',
+        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+      },
+      body: JSON.stringify({ account }),
     });
     if (!res.ok) return { ended: false, revoked: false };
     const body: { success?: boolean; revoked?: boolean } = await res.json();
@@ -53,7 +89,7 @@ export async function disconnectAndClearLocalData(isSignedIn: boolean, accessTok
     throw err;
   }
   clearLocalKeys();
-  if (!ended) localStorage.setItem(LOGOUT_PENDING_KEY, 'true');
+  if (!ended) addPendingLogout();
   const result: DisconnectResult = isSignedIn && !revoked ? 'not_revoked' : 'done';
   sessionStorage.setItem(RESULT_KEY, result);
   channel?.postMessage('reload' satisfies TabMessage);

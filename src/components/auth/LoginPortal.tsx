@@ -14,6 +14,7 @@ import { useGoogleAuth } from '../../context/GoogleAuthContext';
 import { GOOGLE_PERMISSIONS_URL } from '../../config/appConfig';
 import { clearDisconnectResult, readDisconnectResult } from '../../services/disconnect';
 import { LegalLinks } from '../legal/LegalLinks';
+import { AccountAvatar } from '../common/AccountAvatar';
 import { Brand } from '../layout/Brand';
 
 export const LoginPortal: React.FC = () => {
@@ -23,6 +24,9 @@ export const LoginPortal: React.FC = () => {
     isAuthenticating,
     authError,
     clearAuthError,
+    accounts,
+    switchAccount,
+    addAccount,
   } = useGoogleAuth();
 
   const [disconnectResult, setDisconnectResult] = useState(readDisconnectResult);
@@ -174,8 +178,31 @@ export const LoginPortal: React.FC = () => {
 
           {/* Primary Action: Google Sign In (Direct Redirect + PKCE S256) */}
           <div className="space-y-3">
+            {accounts.length > 0 && (
+              <div className="text-left">
+                <p className="mb-2 text-sm font-semibold text-fg">Choose an account</p>
+                <ul className="rounded-2xl border border-line divide-y divide-line overflow-hidden">
+                  {accounts.map((account) => (
+                    <li key={account.id}>
+                      <button
+                        type="button"
+                        onClick={() => switchAccount(account.id)}
+                        disabled={isAuthenticating}
+                        className="w-full min-h-[56px] px-4 py-2.5 flex items-center gap-3 text-left hover:bg-muted transition-colors"
+                      >
+                        <AccountAvatar user={account} className="w-9 h-9 text-sm" />
+                        <span className="min-w-0">
+                          <span className="block text-sm font-semibold text-fg truncate">{account.name}</span>
+                          <span className="block text-xs text-fg-subtle truncate">{account.email}</span>
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <button
-              onClick={loginWithGoogle}
+              onClick={accounts.length > 0 ? addAccount : loginWithGoogle}
               disabled={isAuthenticating}
               className="w-full flex items-center justify-center gap-3 px-5 py-3.5 bg-surface hover:bg-muted disabled:opacity-70 disabled:cursor-wait text-fg font-semibold text-sm rounded-full border border-line-strong transition-colors cursor-pointer"
             >
@@ -205,7 +232,7 @@ export const LoginPortal: React.FC = () => {
                       d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
                     />
                   </svg>
-                  <span>Sign in with Google</span>
+                  <span>{accounts.length > 0 ? 'Use another Google account' : 'Sign in with Google'}</span>
                   <ArrowRight size={15} className="text-fg-subtle ml-auto" />
                 </>
               )}

@@ -23,6 +23,8 @@ export function duplicateOf(tx: Transaction, today: string): NewTransaction {
     notes: tx.notes,
     tags: [...(tx.tags ?? [])],
     splits: tx.splits,
+    loan: tx.loan,
+    ...(tx.type === 'transfer' && tx.goalId ? { goalId: tx.goalId, goalOut: tx.goalOut } : {}),
   };
 }
 
