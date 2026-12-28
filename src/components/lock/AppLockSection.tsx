@@ -27,7 +27,7 @@ export const AppLockSection: React.FC = () => {
       await addBiometrics();
     } catch (err) {
       console.warn('[TrackWise] Fingerprint was not set up:', err);
-      setError('The fingerprint or face was not set up. Your PIN still works.');
+      setError('The fingerprint was not set up. Your PIN still works.');
     }
     setIsAdding(false);
   };
@@ -59,10 +59,10 @@ export const AppLockSection: React.FC = () => {
             </div>
             {(hasSensor || lock.credentialId) && (
               <div>
-                <span className={LABEL_CLASS}>Fingerprint or face</span>
+                <span className={LABEL_CLASS}>Fingerprint</span>
                 <button type="button" onClick={toggleFingerprint} disabled={isAdding} className="btn btn-secondary w-full">
                   {isAdding ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <Fingerprint size={16} aria-hidden="true" />}
-                  {lock.credentialId ? 'Turn off fingerprint' : 'Use fingerprint or face'}
+                  {lock.credentialId ? 'Turn off fingerprint' : 'Use fingerprint'}
                 </button>
               </div>
             )}

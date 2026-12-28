@@ -127,7 +127,7 @@ export const LockScreen: React.FC<{ onUnlock: () => void }> = ({ onUnlock }) => 
           {hasFingerprint && (
             <button type="button" onClick={() => askFingerprint(false)} className="btn btn-secondary w-full">
               <Fingerprint size={17} aria-hidden="true" />
-              Use fingerprint or face
+              Use fingerprint
             </button>
           )}
         </form>

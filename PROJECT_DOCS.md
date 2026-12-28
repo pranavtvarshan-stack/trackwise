@@ -546,7 +546,7 @@ Borrowing is an income entry with `loan` set to the person's name, and repaying 
 - **Confirmations** use the app's own dialog (`useConfirm`), never the browser's.
 - **Locked Production OAuth Config**: The custom Client ID input is intentionally omitted from Settings UI so users cannot break cloud sync by misconfiguring credentials.
 - **Wipe Data**: Deletes all transactions, budgets, recurring items and goals, on this device and in the Sheet. Accounts and categories are kept, and every opening balance is reset to 0.
-- **App Lock** (`services/appLock.ts`, `components/lock/`): An optional PIN of 4 to 8 digits, with fingerprint or face where the device has it (WebAuthn, checked by the device without a server). It is set per device and covers every account.
+- **App Lock** (`services/appLock.ts`, `components/lock/`): An optional PIN of 4 to 8 digits, with fingerprint where the device has it (WebAuthn, checked by the device without a server). It is set per device and covers every account.
   - It locks when the app is opened, and after the chosen time away. Nothing is loaded before the first unlock. Later locks only hide the app, so a half-filled form is kept.
   - After 5 wrong PINs each further one means a longer wait, up to 15 minutes. A forgotten PIN can only be solved by erasing the device's data.
   - It keeps other people out of the app. It does not encrypt the data, so it does not stop someone who can use the browser's developer tools.
