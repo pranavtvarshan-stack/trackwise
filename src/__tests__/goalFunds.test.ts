@@ -148,8 +148,13 @@ describe('bills in the next 30 days', () => {
     billShortages(accounts, new Map([['hdfc', 5000], ['sbi', sbi], ['card', 0]]), reserved, items, TODAY);
   it('names the first bill that cannot be paid, and who can help', () => {
     expect(check([rec({}), rec({ id: 'n', title: 'Net', amount: 500, nextDueDate: '2027-01-10' })])).toEqual([
-      { accountId: 'hdfc', title: 'Rent', date: '2027-01-05', others: 1, shortBy: 1500, reserved: 0, countsIncome: false, payFromId: 'sbi' },
+      {
+        accountId: 'hdfc', title: 'Rent', date: '2027-01-05', others: 0, shortBy: 1000, reserved: 0, countsIncome: false, payFromId: 'sbi',
+        later: [{ title: 'Net', date: '2027-01-10' }], totalShort: 1500, canPayAll: true,
+      },
     ]);
+    expect(check([rec({}), rec({ id: 'n', title: 'Net' })])[0]).toMatchObject({ others: 1, shortBy: 7000, later: [], totalShort: 7000 });
+    expect(check([rec({}), rec({ id: 'n', amount: 500, nextDueDate: '2027-01-10' })], undefined, 1200)[0]).toMatchObject({ payFromId: 'sbi', canPayAll: false });
     expect(check([rec({})], undefined, 200)[0].payFromId).toBeUndefined();
   });
   it('leaves out goal money, paused bills and bills further ahead', () => {

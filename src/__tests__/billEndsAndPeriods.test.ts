@@ -70,7 +70,7 @@ it('leaves items without an end alone', () => {
 it('leaves finished payments out of the forecast', () => {
   const accounts = [makeAccount('hdfc', { isDefault: true })];
   const shortBy = (item: RecurringTransaction) =>
-    billShortages(accounts, new Map([['hdfc', 0]]), new Map(), [item], TODAY)[0]?.shortBy;
+    billShortages(accounts, new Map([['hdfc', 0]]), new Map(), [item], TODAY)[0]?.totalShort;
   expect(shortBy(emi())).toBe(4000); // overdue, and again on 5 January
   expect(shortBy(emi({ paymentsLeft: 1 }))).toBe(2000);
   expect(shortBy(emi({ endDate: '2026-12-31' }))).toBe(2000);

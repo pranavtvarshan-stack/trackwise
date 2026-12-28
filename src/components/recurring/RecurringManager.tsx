@@ -27,6 +27,7 @@ import { BillAlerts } from '../common/BillAlerts';
 import { FundsGate } from '../common/FundsGate';
 import { CardBillAlerts } from '../common/CardBillAlerts';
 import { TransactionDraft } from '../../utils/duplicate';
+import { CalendarCard } from './CalendarCard';
 import { SkipDialog } from './SkipDialog';
 import { CatchUpDialog } from './CatchUpDialog';
 import { RecurringModal } from '../modals/RecurringModal';
@@ -35,9 +36,10 @@ import { differenceInCalendarDays, parseISO, format } from 'date-fns';
 interface RecurringManagerProps {
   /** Opens the form for a new transaction with these values filled in. */
   onOpenDraft: (draft: TransactionDraft) => void;
+  onSync: () => void;
 }
 
-export const RecurringManager: React.FC<RecurringManagerProps> = ({ onOpenDraft }) => {
+export const RecurringManager: React.FC<RecurringManagerProps> = ({ onOpenDraft, onSync }) => {
   const { 
     recurring, 
     categories, 
@@ -294,6 +296,8 @@ export const RecurringManager: React.FC<RecurringManagerProps> = ({ onOpenDraft 
           </div>
         </div>
       </div>
+
+      <CalendarCard onSync={onSync} />
 
       {/* Due Now Alert Banner */}
       {dueItems.length > 0 && (

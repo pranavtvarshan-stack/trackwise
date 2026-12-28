@@ -24,9 +24,10 @@ import { PageSkeleton } from './components/common/PageSkeleton';
 import { computeSyncFingerprint } from './services/sheets/schema';
 import { Transaction } from './types';
 import { TransactionDraft } from './utils/duplicate';
+import { isConnecting } from './services/calendarSync';
 import { WifiOff, AlertTriangle, Loader2 } from 'lucide-react';
 
-/** Opened from "Add Transaction" on the installed app's icon. See public/manifest.json. */
+/** Opened from "Add Transaction" on the installed app's icon. See public/trackwise.webmanifest. */
 let isAddRequested = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('action') === 'add';
 
 const SYNC_RETRY_MS = 60_000;
@@ -61,7 +62,7 @@ const MainApp: React.FC = () => {
     settings,
   } = useExpense();
 
-  const [activeTab, setActiveTab] = useState('dashboard');
+  const [activeTab, setActiveTab] = useState(() => (isConnecting() ? 'recurring' : 'dashboard')); // back from connecting the calendar
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isCsvModalOpen, setIsCsvModalOpen] = useState(false);
   const [transactionToEdit, setTransactionToEdit] = useState<Transaction | null>(null);
@@ -356,7 +357,7 @@ const MainApp: React.FC = () => {
 
         {isDataReady && activeTab === 'goals' && <GoalsManager />}
 
-        {isDataReady && activeTab === 'recurring' && <RecurringManager onOpenDraft={(values) => openAdd(values)} />}
+        {isDataReady && activeTab === 'recurring' && <RecurringManager onOpenDraft={(values) => openAdd(values)} onSync={runReconciledSync} />}
 
         {isDataReady && activeTab === 'analytics' && <AnalyticsReports />}
 

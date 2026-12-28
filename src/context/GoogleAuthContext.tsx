@@ -26,6 +26,16 @@ import {
   SavedAccount,
 } from '../services/savedAccounts';
 import { readRefresh, TokenResult } from '../services/tokenRefresh';
+import {
+  CALENDAR_SCOPE,
+  cancelConnecting,
+  finishConnecting,
+  forgetCalendar,
+  readCalendar,
+  removeCalendar,
+  startConnecting,
+  syncCalendar,
+} from '../services/calendarSync';
 import { ADOPT_GUEST_KEY } from '../utils/idbStorage';
 
 const SYNC_LOCK_NAME = 'trackwise_sheets_sync';
@@ -206,6 +216,7 @@ function consumeRedirectUrlParams(): InitialRedirectResult {
 }
 
 const initialRedirectResult = consumeRedirectUrlParams();
+if (!initialRedirectResult.code) cancelConnecting(); // cancelled, or left Google's page
 const redeemedCodeSet = new Set<string>();
 
 interface GoogleAuthContextType {
@@ -232,6 +243,10 @@ interface GoogleAuthContextType {
   continueOffline: () => void;
   setCustomClientId: (id: string) => void;
   reconnectSync: () => void;
+  /** Opens Google's page to ask for the calendar permission. */
+  connectCalendar: (days: number) => void;
+  /** Deletes the TrackWise calendar. Throws if that did not work. */
+  turnOffCalendar: () => Promise<void>;
   performSync: (data: SyncDataset, currencySymbol: string) => Promise<SyncResult>;
   dismissSyncNotice: () => void;
 }
@@ -380,6 +395,7 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         const profile = await fetchGoogleUserInfo(freshToken);
         // A new sign-in replaces this person's old session that could not be ended.
         clearPendingLogout(profile.id);
+        finishConnecting(profile.id);
 
         const openId = activeAccountId();
         if (openId && openId !== profile.id) {
@@ -506,7 +522,7 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
    * Stores PKCE verifier + state in localStorage with 10-minute expiry (mobile PWA safe).
    * Strictly matches window.location.origin (no trailing slash).
    */
-  const startSignIn = useCallback(async (options: { email?: string; chooseAccount?: boolean } = {}) => {
+  const startSignIn = useCallback(async (options: { email?: string; chooseAccount?: boolean; calendarDays?: number } = {}) => {
     setAuthError(null);
     if (!effectiveClientId) {
       setAuthError('Google Client ID is not configured. Please check VITE_GOOGLE_CLIENT_ID.');
@@ -514,6 +530,11 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
 
     const redirectUri = window.location.origin;
+    const isSamePerson = user !== null && options.email === user.email;
+    if (isSamePerson && options.calendarDays) startConnecting(user.id, options.calendarDays);
+    else cancelConnecting();
+    // Only for those who use it. Without it here, reconnecting would lose the permission.
+    const wantsCalendar = isSamePerson && (options.calendarDays || readCalendar(user.id));
 
     // Someone who has been working offline expects that data to come with them.
     if (isOfflineMode) localStorage.setItem(ADOPT_GUEST_KEY, 'true');
@@ -548,7 +569,7 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       client_id: effectiveClientId,
       redirect_uri: redirectUri,
       response_type: 'code',
-      scope: OAUTH_SCOPES,
+      scope: wantsCalendar ? `${OAUTH_SCOPES} ${CALENDAR_SCOPE}` : OAUTH_SCOPES,
       access_type: 'offline',
       prompt: options.chooseAccount ? 'select_account consent' : 'consent',
       state,
@@ -561,7 +582,7 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
 
     window.location.assign(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
-  }, [effectiveClientId, isOfflineMode]);
+  }, [effectiveClientId, isOfflineMode, user]);
 
   const loginWithRedirect = useCallback(() => {
     startSignIn();
@@ -574,6 +595,10 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const reconnectSync = useCallback(() => {
     startSignIn({ email: user?.email });
+  }, [startSignIn, user]);
+
+  const connectCalendar = useCallback((days: number) => {
+    startSignIn({ email: user?.email, calendarDays: days });
   }, [startSignIn, user]);
 
   /** Google asks which account to use, so a second one can be added. */
@@ -604,6 +629,7 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (!ended) addPendingLogout(account);
     if (account) forgetAccount(account);
     else forgetAllAccounts();
+    forgetCalendar(account); // signing out gives back every permission
     setAccounts(readAccounts());
 
     setUser(null);
@@ -631,6 +657,13 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const logoutAll = useCallback(() => {
     signOut(true);
   }, [signOut]);
+
+  const turnOffCalendar = useCallback(async () => {
+    const sheetId = localStorage.getItem(AUTH_STORAGE_KEYS.SHEET_ID);
+    const { token } = await getValidAccessToken();
+    if (!user || !token || !sheetId) throw new Error('Google could not be reached.');
+    await withSyncLock(() => removeCalendar(token, user.id, sheetId));
+  }, [user, getValidAccessToken]);
 
   const dismissSyncNotice = useCallback(() => {
     if ((syncInfo.sheetPercentFull ?? 0) >= NEARLY_FULL_PERCENT) {
@@ -718,6 +751,10 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           }));
           localStorage.setItem(AUTH_STORAGE_KEYS.LAST_SYNC, nowIso);
 
+          const sheetId = localStorage.getItem(AUTH_STORAGE_KEYS.SHEET_ID);
+          // Runs after this sync, which does not wait for it
+          if (sheetId) void withSyncLock(() => syncCalendar(activeToken, user.id, sheetId, merged, currencySymbol));
+
           return { success: true, namespace: user.email, merged, changed };
         } catch (err: any) {
           if (!isStillOpen()) return { success: false };
@@ -765,6 +802,8 @@ export const GoogleAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         continueOffline,
         setCustomClientId,
         reconnectSync,
+        connectCalendar,
+        turnOffCalendar,
         performSync,
         dismissSyncNotice,
       }}

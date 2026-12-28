@@ -105,12 +105,10 @@ c:\Users\kitch\OneDrive\Documents\Expense Tracker\
 │   └── logout.ts                     # Revokes the token and ends one session, or all of them
 │
 ├── public/                           # Static production assets
-│   ├── apple-touch-icon.png          # iOS home screen web-clip icon
-│   ├── favicon.svg                   # Vector SVG browser tab favicon
-│   ├── icon-192.png, icon-512.png    # PWA icons with rounded corners
-│   ├── icon-maskable-*.png           # The same icons to the edge, which Android cuts to its own shape
-│   ├── manifest.json                 # Web App Manifest (PWA installation metadata)
-│   └── sw.js                         # Service Worker v6 (/api bypass, fresh HTML, offline copy of the app)
+│   ├── favicon.ico, favicon.svg      # Browser tab icon, and the drawing the icons are made from
+│   ├── icons/                        # wallet-*.png: tab, iOS and PWA icons. Rename them when they change
+│   ├── trackwise.webmanifest         # Web App Manifest. Rename it too: Android saves the tab icon under its address
+│   └── sw.js                         # Service Worker v7 (/api bypass, fresh HTML, offline copy of the app)
 │
 └── src/                              # Application source tree
     ├── App.tsx                       # Tab and legal-page routing, sync triggers, notices
@@ -131,14 +129,15 @@ c:\Users\kitch\OneDrive\Documents\Expense Tracker\
     │   │                             #   PageSkeleton, ProgressBar, chartTheme, accountTiles,
     │   │                             #   PendingSettlements, RuleForm, UndoToast, PeriodBar, MonthPicker,
     │   │                             #   AnchoredPanel, IconPicker, useConfirm
-    │   ├── dashboard/                # OverviewDashboard, SpendHero, StatCard, AccountStrip, MoneyOwed
+    │   ├── dashboard/                # OverviewDashboard, SpendHero, StatCard, DailySpend, AccountStrip,
+    │   │                             #   MoneyOwed
     │   ├── goals/                    # GoalsManager, GoalDialogs
     │   ├── layout/                   # Header (sync status, menus), Navbar (icon rail and bottom bar), Brand
     │   ├── lock/                     # AppLockGate, LockScreen, AppLockSection (settings)
     │   ├── legal/                    # LegalPage (/privacy and /terms), LegalLinks
     │   ├── modals/                   # Transaction, Recurring, Budget, Export, CsvImport, CsvPreviewTable, QuickEntryTab,
     │   │                             #   ShareFields, MonthlySummarySheet
-    │   ├── recurring/                # RecurringManager, CatchUpDialog, SkipDialog
+    │   ├── recurring/                # RecurringManager, CalendarCard, CatchUpDialog, SkipDialog
     │   ├── settings/                 # SettingsView, RulesManager, DisconnectSection
     │   └── transactions/             # TransactionList, MoveTransactionsDialog, BulkActionDialogs
     │
@@ -150,6 +149,7 @@ c:\Users\kitch\OneDrive\Documents\Expense Tracker\
     │   └── GoogleAuthContext.tsx     # OAuth redirect, tokens, sync lock and status
     │
     ├── services/
+    │   ├── calendarSync.ts           # Bills in a Google calendar of their own
     │   ├── disconnect.ts             # Revoke Google access and erase local data
     │   ├── tokenRefresh.ts           # Whether a failed token renewal needs a new sign-in
     │   ├── googleSheetsService.ts    # Pull, merge and push cycle
@@ -170,6 +170,7 @@ c:\Users\kitch\OneDrive\Documents\Expense Tracker\
         ├── creditCards.ts            # Statement cycle, due date, credit used
         ├── billForecast.ts           # Accounts that cannot cover their next bills
         ├── csvImport.ts              # CSV parsing, type detection, duplicate checks
+        ├── dailySpend.ts             # Spending and bills per day
         ├── dates.ts                  # Strict date parsing
         ├── duplicate.ts              # Copying a transaction
         ├── extras.ts                 # Fields kept in the Details tab
@@ -240,7 +241,7 @@ flowchart TD
    - The browser redirects to `https://accounts.google.com/o/oauth2/v2/auth` with:
      - `response_type=code`
      - `redirect_uri=window.location.origin` (strictly origin, no trailing slash)
-     - `scope=openid email profile https://www.googleapis.com/auth/drive.file`
+     - `scope=openid email profile https://www.googleapis.com/auth/drive.file`, plus `calendar.app.created` only for someone who connects Google Calendar
      - `code_challenge`, `code_challenge_method=S256`, `prompt=consent`, `access_type=offline`
    - Because authentication uses top-level direct redirects, it eliminates popup blockers, COOP (`Cross-Origin-Opener-Policy`), `window.closed` polling errors, and third-party cookie restrictions across desktop, iOS Safari, and mobile PWAs.
 
@@ -322,6 +323,9 @@ Runs on every load and only touches records without an account, so it is safe to
 | `trackwise_custom_google_client_id` | Legacy fallback client ID |
 | `trackwise_adopt_guest` | Set when an offline user signs in, so their offline data moves into the account |
 | `trackwise_add_tab` | The tab the Add form opens on: `quick` or `manual` |
+| `trackwise_daily_view` | Spending by day on Home: `week` or `month` |
+| `trackwise_calendar_<Google user ID>` | Google Calendar reminders: days before, calendar ID, what was last sent, and the last problem |
+| `trackwise_calendar_pending` | The account waiting for Google's calendar permission page |
 | `trackwise_app_lock` | App lock: salted PIN hash, when to lock, and the fingerprint credential ID |
 | `trackwise_app_lock_tries` | Wrong PINs in a row, and when the next may be tried |
 | `trackwise_last_backup_<namespace>`, `trackwise_backup_snooze_<namespace>` | Last full backup downloaded here, and when its reminder was put off |
@@ -455,6 +459,7 @@ Older app versions ignore the three tabs. They skip recurring transfers, and goa
   - *You Spent Block (`SpendHero`)*: Comes first. Shows the period's expenses and how much is left of this month's budgets across all accounts; expands on click to list every expense item.
   - *Top Category Card*: Highlights the highest spending category; expands on click to show all expenses in that category.
 - **Period**: Ready-made periods, or any month with **Pick a month** (`PeriodBar`, `utils/period.ts`). Home, Ledger and Insights share the choice.
+- **Spending by Day** (`DailySpend`, `utils/dailySpend.ts`): Bars for one week, or the month as a calendar where darker days had more spending. It follows the chosen account and month. A dot marks days when a bill is due, and a day opens its expenses.
 - **Money Owed**: One line each for what others owe the user and what the user owes, linking to the details in Insights and Accounts.
 - **Charts** are in Insights (`src/components/analytics/`), to keep Home short:
 - **Net Worth Trend**: The total, or one account's balance, at the end of each of the last 12 months. It is worked back from the balance now, so the last point always matches.
@@ -494,9 +499,15 @@ Older app versions ignore the three tabs. They skip recurring transfers, and goa
 - **Skip**: Moves the due date on by 1 to 99 cycles without logging. The card shows how many were skipped, with Undo. From 3 days before the bill returns, the page offers Keep, Skip more or Pause.
 - **Ends**: An item can end on a date or after a number of payments, such as an EMI. The card shows how many are left and what they add up to. A finished item is kept, but no longer counts in totals, forecasts, reminders or the calendar. Skipping does not use up a payment, so a bill with a set number ends later.
 - **Pause**: Stops a bill until it is resumed. It then starts from its next due date, so the paused months are not overdue.
-- **Not enough money for bills** (`utils/billForecast.ts`, also on the dashboard): follows each account except cards through its recurring items for 30 days, in date order. Goal money is left out, and expected recurring income is counted and mentioned.
+- **Not enough money for bills** (`utils/billForecast.ts`, also on the dashboard): follows each account except cards through its recurring items for 30 days, in date order. Goal money is left out, and expected recurring income is counted and mentioned. It shows what is missing on the first date, then what later bills need.
 - **Limits**: Reminders appear only while the app is open. Skipping or pausing does not stop a real autopay.
 - **Transfers**: A recurring item can be a transfer, such as a card payment.
+- **Google Calendar Reminders** (`CalendarCard`, `services/calendarSync.ts`): Optional, and only when signed in. TrackWise makes a calendar called TrackWise Bills with a repeating event per active bill, and a reminder at 9 am 1, 3 or 7 days before.
+  - It uses the `calendar.app.created` scope, which covers only calendars the app made. The scope is asked for when the user chooses Connect, never at sign-in.
+  - After each Sheet sync, changed bills are sent. If nothing changed, Google is not asked. A problem here never stops the Sheet from syncing.
+  - The calendar's ID is noted on the Sheet file (`appProperties`), so all devices use one calendar. Each device connects by itself, and the last one to send a change decides the reminder time.
+  - Turn off deletes that calendar. Signing out leaves it as it is.
+  - Setup in Google Cloud: enable the **Google Calendar API**, and add the scope under Data Access.
 - **Export to Calendar**: An `.ics` file with a repeating event per active bill and a reminder at 9 am the day before. It is a copy, so it must be exported again after bills change.
 - **Full Cloud Sync**: Syncs bidirectionally with the dedicated `'Recurring Bills'` Google Sheet tab across devices.
 
@@ -714,7 +725,7 @@ Structured for zero-configuration continuous deployment on [Vercel](https://verc
 - [x] **XSS-Proof OAuth Authorization Code Flow (HttpOnly Refresh Cookie)**:
   - Backend serverless routes (`/api/auth/exchange`, `/api/auth/refresh`, `/api/auth/logout`) with 180-day HttpOnly cookie token storage.
   - Silent background token refresh (`getValidAccessToken()`) within 60 seconds of expiration, completely eliminating the hourly reconnect banner.
-  - Full-page redirect sign-in with PKCE and CSRF state, limited to the `openid email profile https://www.googleapis.com/auth/drive.file` scopes.
+  - Full-page redirect sign-in with PKCE and CSRF state, limited to the `openid email profile https://www.googleapis.com/auth/drive.file` scopes. `calendar.app.created` is asked for only when the user connects Google Calendar.
 - [x] **Asynchronous IndexedDB Storage + Persistence Lock + Account Isolation**:
   - High-performance asynchronous storage layer (`idbStorage.ts`) powered by `idb` with per-user account isolation namespaced by user email (`guest` offline fallback).
   - Browser storage persistence locked via `navigator.storage.persist()` on app initialization.
@@ -748,7 +759,7 @@ Structured for zero-configuration continuous deployment on [Vercel](https://verc
 
 ### 8.3 Status Check: December 29, 2026
 - `npm run build` (TypeScript check and Vite build) passes.
-- `npm test` passes: 376 tests covering when bills end, periods, the app lock, backup reminders, Sheet size, sign-in sessions, account switching, balances, budgets, splits, goals, funds warnings, bill forecasts, cards, recurring items, quick entry, calendar and summary exports, currencies, transfers, migration, payment method rules, bulk actions and undo, crash backups, CSV import, Sheet reading and writing, merging, and full sync cycles against a fake Google API.
+- `npm test` passes: 385 tests covering the calendar sync, spending by day, when bills end, periods, the app lock, backup reminders, Sheet size, sign-in sessions, account switching, balances, budgets, splits, goals, funds warnings, bill forecasts, cards, recurring items, quick entry, calendar and summary exports, currencies, transfers, migration, payment method rules, bulk actions and undo, crash backups, CSV import, Sheet reading and writing, merging, and full sync cycles against a fake Google API.
 - The main flows were also checked in Microsoft Edge with a simulated Google backend. Sign-in, sync, Drive uploads and token revocation have **not** been tested against real Google services.
 - Offline launch, updating to a new release, bulk move and crash recovery were checked in Microsoft Edge on Windows, not on a phone.
 

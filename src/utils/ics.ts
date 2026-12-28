@@ -42,6 +42,9 @@ function repeatRule(item: RecurringTransaction): string {
 const endRule = ({ paymentsLeft, endDate }: RecurringTransaction): string =>
   paymentsLeft !== undefined ? `;COUNT=${paymentsLeft}` : endDate ? `;UNTIL=${endDate.replace(/-/g, '')}` : '';
 
+/** The repeat rule of a bill, with its end if it has one. */
+export const recurrenceRule = (item: RecurringTransaction): string => `${repeatRule(item)}${endRule(item)}`;
+
 /**
  * A calendar file with one repeating all-day event per bill and a reminder at 9 am the day before.
  * Event IDs stay the same, so importing a newer file updates the events in calendars that support it.
@@ -63,7 +66,7 @@ export function buildBillsCalendar(
       `SEQUENCE:${item.rev ?? 0}`,
       `DTSTART;VALUE=DATE:${day(start)}`,
       `DTEND;VALUE=DATE:${day(addDays(start, 1))}`,
-      `RRULE:${repeatRule(item)}${endRule(item)}`,
+      `RRULE:${recurrenceRule(item)}`,
       `SUMMARY:${escapeText(summary)}`,
       `DESCRIPTION:${escapeText(description)}`,
       'TRANSP:TRANSPARENT',

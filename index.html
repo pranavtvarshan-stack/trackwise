@@ -2,14 +2,13 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <!-- Raise every v here and in manifest.json when an icon changes: browsers keep the old one for as long as its
-         address is the same. Chrome and Opera on Android save the tab icon under the address of the manifest. -->
-    <link rel="icon" sizes="16x16 32x32 48x48" href="/favicon.ico?v=3" />
-    <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96.png?v=3" />
-    <link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg?v=3" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3" />
-    <link rel="apple-touch-icon-precomposed" sizes="180x180" href="/apple-touch-icon.png?v=3" />
-    <link rel="manifest" href="/manifest.json?v=3" />
+    <!-- When an icon changes, give the files and the manifest new names: phones keep the old ones by address,
+         and Android saves the tab icon under the address of the manifest. PNG only, which every browser can show. -->
+    <link rel="icon" sizes="16x16 32x32 48x48" href="/favicon.ico" />
+    <link rel="icon" type="image/png" sizes="96x96" href="/icons/wallet-tab-96.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/wallet-192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/icons/wallet-180.png" />
+    <link rel="manifest" href="/trackwise.webmanifest" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#faf8f3" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#0b110e" media="(prefers-color-scheme: dark)" />

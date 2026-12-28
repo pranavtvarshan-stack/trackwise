@@ -51,6 +51,10 @@ const Privacy: React.FC = () => (
           <strong>In your Google Drive, only if you sign in:</strong> a spreadsheet holding the same records, plus image
           files for receipt photos that are too large for a spreadsheet cell.
         </li>
+        <li>
+          <strong>In your Google Calendar, only if you connect it:</strong> a calendar called TrackWise Bills with the
+          name, amount, account and due dates of your bills.
+        </li>
       </List>
       <p>Statement files (CSV) that you import are read in your browser and are not uploaded.</p>
     </Section>
@@ -64,6 +68,14 @@ const Privacy: React.FC = () => (
           (<code className="break-all">https://www.googleapis.com/auth/drive.file</code>): lets TrackWise create, read
           and update only the files it created itself or that you opened with it. It cannot list or open anything else
           in your Drive.
+        </li>
+        <li>
+          <strong>
+            <code>calendar.app.created</code>
+          </strong>{' '}
+          (<code className="break-all">https://www.googleapis.com/auth/calendar.app.created</code>): asked for only if you
+          connect Google Calendar on the Bills page. It lets TrackWise create its own calendar and manage the events in
+          it. It cannot see your other calendars. Turning the reminders off deletes that calendar.
         </li>
         <li>
           <strong>

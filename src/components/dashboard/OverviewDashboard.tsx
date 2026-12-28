@@ -26,6 +26,7 @@ import { CardBillAlerts } from '../common/CardBillAlerts';
 import { BackupReminder } from '../common/BackupReminder';
 import { BillAlerts } from '../common/BillAlerts';
 import { PeriodBar } from '../common/PeriodBar';
+import { DailySpend } from './DailySpend';
 import { AccountStrip } from './AccountStrip';
 import { MoneyOwed } from './MoneyOwed';
 import { SpendHero } from './SpendHero';
@@ -559,6 +560,8 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
           )}
         </div>
       )}
+
+      <DailySpend key={month} month={month ?? today.slice(0, 7)} today={today} renderTransaction={renderTransactionRow} />
 
       {/* Over-budget Banner Alert if any */}
       {overBudgets.length > 0 && (

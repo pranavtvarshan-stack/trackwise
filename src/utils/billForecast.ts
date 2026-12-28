@@ -11,16 +11,22 @@ export interface BillShortage {
   /** The first bill the account cannot cover. */
   title: string;
   date: string;
-  /** Later bills that it cannot cover either. */
+  /** Other bills on that date that it cannot cover either. */
   others: number;
-  /** What the account needs to get through every bill in the period. */
+  /** What is missing on that date. */
   shortBy: number;
+  /** Bills on later dates that it cannot cover either. */
+  later: { title: string; date: string }[];
+  /** What is missing to get through every bill in the period. */
+  totalShort: number;
   /** Money in the account that is left out because it is set aside for goals. */
   reserved: number;
   /** Recurring income was counted, which may not arrive on time. */
   countsIncome: boolean;
-  /** Another account that can spare the whole amount after its own bills. */
+  /** Another account that can spare what is missing on that date, after its own bills. */
   payFromId?: string;
+  /** That account can spare the amount for the whole period too. */
+  canPayAll: boolean;
 }
 
 interface Flow {
@@ -63,24 +69,28 @@ export function billShortages(
     let running = roundMoney((balances.get(account.id) ?? 0) - kept);
     let lowest = running;
     let hasIncome = false;
-    let shortage: BillShortage | null = null;
+    let shortage: Omit<BillShortage, 'totalShort' | 'canPayAll'> | null = null;
     const ordered = (flows.get(account.id) ?? []).sort((a, b) => a.date.localeCompare(b.date) || b.amount - a.amount);
     for (const flow of ordered) {
       running = roundMoney(running + flow.amount);
       lowest = Math.min(lowest, running);
       if (flow.amount > 0) hasIncome = true;
       else if (running < 0) {
-        if (shortage) shortage.others++;
-        else shortage = { accountId: account.id, title: flow.title, date: flow.date, others: 0, shortBy: 0, reserved: kept, countsIncome: hasIncome };
+        shortage ??= { accountId: account.id, title: flow.title, date: flow.date, others: -1, shortBy: 0, later: [], reserved: kept, countsIncome: hasIncome };
+        if (flow.date > shortage.date) shortage.later.push({ title: flow.title, date: flow.date });
+        else {
+          shortage.others++;
+          shortage.shortBy = -lowest;
+        }
       }
     }
     spare.set(account.id, Math.max(0, lowest));
-    if (shortage) found.push({ ...shortage, shortBy: -lowest });
+    if (shortage) found.push({ ...shortage, totalShort: -lowest, canPayAll: false });
   }
   return found
     .map((s) => {
       const best = [...spare].filter(([id, amount]) => id !== s.accountId && amount >= s.shortBy).sort((a, b) => b[1] - a[1])[0];
-      return { ...s, payFromId: best?.[0] };
+      return { ...s, payFromId: best?.[0], canPayAll: Boolean(best) && best[1] >= s.totalShort };
     })
     .sort((a, b) => a.date.localeCompare(b.date));
 }
