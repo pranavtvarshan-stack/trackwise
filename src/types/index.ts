@@ -1,20 +1,46 @@
-export type TransactionType = 'expense' | 'income';
+/** Money entering or leaving the user's finances. Used by categories, budgets and recurring items. */
+export type EntryType = 'expense' | 'income';
 
-export interface PaymentMethodItem {
+/** A ledger entry. A 'transfer' moves money between two of the user's own accounts. */
+export type TransactionType = EntryType | 'transfer';
+
+/** Bookkeeping shared by every record that syncs to Google Sheets. */
+export interface SyncMeta {
+  updatedAt?: string;
+  isDeleted?: boolean;
+  rev?: number;
+  syncStatus?: 'pending' | 'synced';
+}
+
+export type AccountType = 'bank' | 'cash' | 'credit_card' | 'wallet';
+
+export interface Account extends SyncMeta {
+  id: string;
+  name: string;
+  type: AccountType;
+  openingBalance: number; // negative for money owed, e.g. on a credit card
+  isDefault: boolean;
+  isArchived?: boolean; // hidden from pickers; still counted in the combined total
+  createdAt: string; // ISO
+  updatedAt: string; // ISO
+}
+
+export interface PaymentMethodItem extends SyncMeta {
   id: string;
   label: string;
   icon: string;
   isDefault?: boolean;
 }
 
-export type PaymentMethod = 'UPI' | 'Cash' | string;
+/** ID of a PaymentMethodItem ('UPI' and 'Cash' are built in). */
+export type PaymentMethod = string;
 
-export interface Category {
+export interface Category extends SyncMeta {
   id: string;
   name: string;
   icon: string;
   color: string;
-  type: TransactionType | 'both';
+  type: EntryType | 'both';
   isDefault?: boolean;
 }
 
@@ -23,11 +49,17 @@ export interface Transaction {
   title: string;
   amount: number;
   type: TransactionType;
-  categoryId: string;
+  categoryId: string; // empty for transfers
   date: string; // YYYY-MM-DD
+  accountId: string; // for a transfer, the account the money leaves
+  transferToAccountId?: string; // only when type === 'transfer'
   paymentMethod: PaymentMethod;
   notes?: string;
-  receiptUrl?: string; // base64 or object URL
+  receiptUrl?: string; // data URL, held on this device
+  receiptRev?: number; // bumped whenever the receipt is added, replaced or removed
+  receiptDeleted?: boolean;
+  receiptDriveId?: string; // Drive copy created by TrackWise
+  importKey?: string; // identifies the statement row this was imported from
   tags?: string[];
   recurringId?: string;
   createdAt: string;
@@ -64,14 +96,17 @@ export interface GoogleSyncInfo {
   syncState: SyncState;
   pendingCount: number;
   errorMessage?: string;
+  /** Non-blocking problems found in the Sheet during the last sync. */
+  warnings?: string[];
 }
 
 export interface RecurringTransaction {
   id: string;
   title: string;
   amount: number;
-  type: TransactionType;
+  type: EntryType;
   categoryId: string;
+  accountId: string;
   paymentMethod: PaymentMethod;
   frequency: 'daily' | 'weekly' | 'monthly' | 'yearly';
   nextDueDate: string; // YYYY-MM-DD
@@ -84,16 +119,23 @@ export interface RecurringTransaction {
   syncStatus?: 'pending' | 'synced';
 }
 
+/** Everything that belongs to one user. Collections include soft-deleted tombstones. */
+export interface SyncDataset {
+  transactions: Transaction[];
+  budgets: Budget[];
+  recurring: RecurringTransaction[];
+  accounts: Account[];
+  categories: Category[];
+  paymentMethods: PaymentMethodItem[];
+}
+
 export interface SyncResult {
   success: boolean;
-  mergedTransactions?: Transaction[];
-  mergedBudgets?: Budget[];
-  mergedRecurring?: RecurringTransaction[];
-  localChanged?: {
-    transactions: boolean;
-    budgets: boolean;
-    recurring: boolean;
-  };
+  /** Signed-in user the result belongs to, so it is never applied to someone else's data. */
+  namespace?: string;
+  merged?: SyncDataset;
+  /** True when the merged data differs from what this device sent. */
+  changed?: boolean;
 }
 
 export interface Currency {
@@ -123,6 +165,7 @@ export interface FilterState {
   customStartDate?: string;
   customEndDate?: string;
   categoryId: string;
+  accountId: string; // 'all' or an account ID
   paymentMethod: string;
   type: 'all' | TransactionType;
   searchQuery: string;

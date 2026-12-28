@@ -1,9 +1,18 @@
 import React, { useState, useEffect } from 'react';
-import { X, Upload, Trash2, Plus, Tag as TagIcon, Smartphone, Banknote } from 'lucide-react';
+import { X, Upload, Trash2, Plus, Tag as TagIcon } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
-import { Category, PaymentMethod, Transaction, TransactionType } from '../../types';
-import { PAYMENT_METHODS } from '../../constants/defaults';
-import { CategoryIcon } from '../common/CategoryIcon';
+import { optionDot } from '../common/optionDot';
+import { PaymentMethod, Transaction, TransactionType } from '../../types';
+import { AccountSelect } from '../common/AccountSelect';
+import { MethodAccountFields } from '../common/MethodAccountFields';
+import {
+  alignPaymentMethod,
+  defaultPaymentMethodFor,
+  isCashMethod,
+  isUsableAccount,
+  methodFitsAccount,
+} from '../../utils/accounts';
+import { LABEL_CLASS } from '../common/formStyles';
 import { format } from 'date-fns';
 import { normalizePaymentMethod } from '../../utils/formatters';
 
@@ -18,14 +27,17 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   onClose,
   transactionToEdit,
 }) => {
-  const { categories, paymentMethods, addTransaction, updateTransaction, settings } = useExpense();
+  const { categories, accounts, defaultAccount, filters, addTransaction, updateTransaction, settings } = useExpense();
 
   const [type, setType] = useState<TransactionType>('expense');
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [date, setDate] = useState(format(new Date(), 'yyyy-MM-dd'));
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(paymentMethods[0]?.id || 'upi');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('UPI');
+  const [accountId, setAccountId] = useState('');
+  const [wasCorrected, setWasCorrected] = useState(false);
+  const [transferToAccountId, setTransferToAccountId] = useState('');
   const [notes, setNotes] = useState('');
   const [receiptUrl, setReceiptUrl] = useState<string | undefined>(undefined);
   const [tags, setTags] = useState<string[]>([]);
@@ -37,14 +49,44 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     (c) => c.type === 'both' || c.type === type
   );
 
+  const accountType = (id: string) => accounts.find((a) => a.id === id)?.type;
+
+  const choosePair = (method: string, id: string) => {
+    setPaymentMethod(method);
+    setAccountId(id);
+    setWasCorrected(false);
+    setError('');
+  };
+
+  // A transfer can leave any account, so a pair that was fine there may not fit an expense
+  const chooseType = (next: TransactionType) => {
+    setType(next);
+    setError('');
+    if (next !== 'transfer') setPaymentMethod(alignPaymentMethod(paymentMethod, accountType(accountId)));
+  };
+
+  // Fill the form only when it opens. A background sync must not reset what is being typed.
   useEffect(() => {
+    if (!isOpen) return;
+    setError('');
+    setTagInput('');
+    setWasCorrected(false);
     if (transactionToEdit) {
       setType(transactionToEdit.type);
       setTitle(transactionToEdit.title);
       setAmount(transactionToEdit.amount.toString());
       setCategoryId(transactionToEdit.categoryId);
       setDate(transactionToEdit.date);
-      setPaymentMethod(normalizePaymentMethod(transactionToEdit.paymentMethod));
+      // The account decides the balances, so if the pair does not fit, correct the method instead
+      const savedMethod = normalizePaymentMethod(transactionToEdit.paymentMethod);
+      const method =
+        transactionToEdit.type === 'transfer'
+          ? savedMethod
+          : alignPaymentMethod(savedMethod, accountType(transactionToEdit.accountId));
+      setPaymentMethod(method);
+      setWasCorrected(method !== savedMethod);
+      setAccountId(transactionToEdit.accountId);
+      setTransferToAccountId(transactionToEdit.transferToAccountId ?? '');
       setNotes(transactionToEdit.notes || '');
       setReceiptUrl(transactionToEdit.receiptUrl);
       setTags(transactionToEdit.tags || []);
@@ -53,16 +95,21 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setTitle('');
       setAmount('');
       setDate(format(new Date(), 'yyyy-MM-dd'));
-      setPaymentMethod('UPI');
+      // Start with the account being viewed, if there is one
+      const account = accounts.find((a) => a.id === filters.accountId && isUsableAccount(a)) ?? defaultAccount;
+      setAccountId(account?.id ?? '');
+      setTransferToAccountId('');
+      setPaymentMethod(defaultPaymentMethodFor(account?.type));
       setNotes('');
       setReceiptUrl(undefined);
       setTags([]);
-      setError('');
     }
-  }, [transactionToEdit, isOpen, paymentMethods]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [transactionToEdit, isOpen]);
 
   // Set default category when type changes if current category isn't matching
   useEffect(() => {
+    if (type === 'transfer') return;
     if (!categoryId || !availableCategories.some((c) => c.id === categoryId)) {
       if (availableCategories.length > 0) {
         setCategoryId(availableCategories[0].id);
@@ -102,7 +149,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const numAmount = parseFloat(amount);
-    if (!title.trim()) {
+    const isTransfer = type === 'transfer';
+    if (!title.trim() && !isTransfer) {
       setError('Please provide a title or description.');
       return;
     }
@@ -110,91 +158,116 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setError('Please enter a valid amount greater than 0.');
       return;
     }
-    if (!categoryId) {
+    if (!accountId) {
+      setError(isTransfer ? 'Please choose the account the money leaves.' : 'Please choose an account.');
+      return;
+    }
+    if (isTransfer && (!transferToAccountId || transferToAccountId === accountId)) {
+      setError('Please choose a different account for the money to go to.');
+      return;
+    }
+    const account = accounts.find((a) => a.id === accountId);
+    if (!isTransfer && (!account || !methodFitsAccount(paymentMethod, account.type))) {
+      setError(
+        isCashMethod(paymentMethod)
+          ? 'Cash payments need a cash account. Choose one, or change the payment method.'
+          : 'Online payments cannot come from a cash account. Choose a bank, card or wallet account.'
+      );
+      return;
+    }
+    if (!isTransfer && !categoryId) {
       setError('Please choose a category.');
       return;
     }
 
-    if (transactionToEdit) {
-      updateTransaction(transactionToEdit.id, {
-        title: title.trim(),
-        amount: numAmount,
-        type,
-        categoryId,
-        date,
-        paymentMethod,
-        notes: notes.trim(),
-        receiptUrl,
-        tags,
-      });
-    } else {
-      addTransaction({
-        title: title.trim(),
-        amount: numAmount,
-        type,
-        categoryId,
-        date,
-        paymentMethod,
-        notes: notes.trim(),
-        receiptUrl,
-        tags,
-      });
-    }
+    const values = {
+      title: title.trim() || 'Transfer',
+      amount: numAmount,
+      type,
+      categoryId: isTransfer ? '' : categoryId,
+      date,
+      accountId,
+      transferToAccountId: isTransfer ? transferToAccountId : undefined,
+      paymentMethod,
+      notes: notes.trim(),
+      receiptUrl,
+      tags,
+    };
+    if (transactionToEdit) updateTransaction(transactionToEdit.id, values);
+    else addTransaction(values);
 
     onClose();
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in">
-      <div className="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-2xl shadow-2xl max-w-lg w-full max-h-[92dvh] sm:max-h-[88vh] flex flex-col overflow-hidden border border-slate-100 dark:border-slate-800 pb-safe sm:pb-0">
+    <div className="!m-0 fixed inset-0 z-50 flex items-end sm:items-stretch justify-end bg-black/50 animate-scrim">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="tx-modal-title"
+        className="animate-panel w-full sm:max-w-lg max-h-[92dvh] sm:max-h-none flex flex-col overflow-hidden bg-surface rounded-t-3xl sm:rounded-none sm:border-l border-line shadow-overlay"
+      >
         {/* Header */}
-        <div className="flex items-center justify-between px-5 sm:px-6 py-3.5 sm:py-4 border-b border-slate-100 dark:border-slate-800">
-          <h2 className="text-lg sm:text-xl font-bold text-slate-800 dark:text-white">
+        <div className="flex items-center justify-between px-5 sm:px-6 py-3.5 sm:py-4 border-b border-line">
+          <h2 id="tx-modal-title" className="text-lg font-semibold text-fg">
             {transactionToEdit ? 'Edit Transaction' : 'Add New Transaction'}
           </h2>
           <button
             onClick={onClose}
-            className="p-1.5 sm:p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+            aria-label="Close"
+            className="icon-btn"
           >
             <X size={19} />
           </button>
         </div>
 
-        {/* Scrollable Form Body */}
-        <form onSubmit={handleSubmit} className="p-4 sm:p-6 overflow-y-auto space-y-4 sm:space-y-5 flex-1">
+        {/* The fields scroll. The buttons below stay in view. */}
+        <form onSubmit={handleSubmit} className="flex-1 min-h-0 flex flex-col">
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-5">
           {error && (
-            <div className="p-3 text-sm text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/60 rounded-xl">
+            <div role="alert" className="p-3 text-sm text-expense-text bg-expense-soft border border-expense-line rounded-xl">
               {error}
             </div>
           )}
 
-          {/* Type Toggle: Expense / Income */}
+          {/* Type Toggle: Expense / Income / Transfer */}
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
               Transaction Type
             </label>
-            <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
+            <div className="grid grid-cols-3 gap-2 p-1 bg-muted rounded-xl">
               <button
                 type="button"
-                onClick={() => setType('expense')}
-                className={`py-2 text-sm font-semibold rounded-lg transition-all ${
+                onClick={() => chooseType('expense')}
+                className={`py-2 text-sm font-semibold rounded-lg transition-colors ${
                   type === 'expense'
-                    ? 'bg-rose-500 text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    ? 'bg-expense text-white'
+                    : 'text-fg-muted hover:text-fg'
                 }`}
               >
                 Expense (-)
               </button>
               <button
                 type="button"
-                onClick={() => setType('income')}
-                className={`py-2 text-sm font-semibold rounded-lg transition-all ${
+                onClick={() => chooseType('income')}
+                className={`py-2 text-sm font-semibold rounded-lg transition-colors ${
                   type === 'income'
-                    ? 'bg-emerald-500 text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    ? 'bg-income text-white'
+                    : 'text-fg-muted hover:text-fg'
                 }`}
               >
                 Income (+)
+              </button>
+              <button
+                type="button"
+                onClick={() => chooseType('transfer')}
+                className={`py-2 text-sm font-semibold rounded-lg transition-colors ${
+                  type === 'transfer'
+                    ? 'bg-accent text-white'
+                    : 'text-fg-muted hover:text-fg'
+                }`}
+              >
+                Transfer
               </button>
             </div>
           </div>
@@ -202,11 +275,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           {/* Amount & Title */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+              <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
                 Amount ({settings.currency.symbol}) *
               </label>
               <div className="relative">
-                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500 font-bold">
+                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-fg-subtle font-semibold">
                   {settings.currency.symbol}
                 </span>
                 <input
@@ -218,21 +291,21 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     setAmount(e.target.value);
                     setError('');
                   }}
-                  className="w-full pl-9 pr-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 text-slate-800 dark:text-white font-semibold text-lg outline-none transition"
+                  className="w-full min-h-[44px] pl-9 pr-4 py-2 bg-surface border border-line-strong rounded-xl text-fg text-lg font-semibold outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
                   required
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+              <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
                 Date *
               </label>
               <input
                 type="date"
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
-                className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 text-slate-800 dark:text-white text-sm outline-none transition font-medium"
+                className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
                 required
               />
             </div>
@@ -240,91 +313,95 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
           {/* Title / Description */}
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
-              Title / Payee *
+            <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
+              {type === 'transfer' ? 'Title (Optional)' : 'Title / Payee *'}
             </label>
             <input
               type="text"
-              placeholder="e.g. Grocery Store, Client Payment, Coffee"
+              placeholder={type === 'transfer' ? 'e.g. ATM withdrawal, Card bill payment' : 'e.g. Grocery Store, Client Payment, Coffee'}
               value={title}
               onChange={(e) => {
                 setTitle(e.target.value);
                 setError('');
               }}
-              className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 text-slate-800 dark:text-white text-sm outline-none transition font-medium"
-              required
+              className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
+              required={type !== 'transfer'}
             />
           </div>
 
           {/* Category Dropdown */}
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
-              Category *
-            </label>
-            <select
-              value={categoryId}
-              onChange={(e) => setCategoryId(e.target.value)}
-              className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 text-slate-800 dark:text-white text-sm outline-none transition font-medium cursor-pointer"
-            >
-              {availableCategories.map((cat) => (
-                <option key={cat.id} value={cat.id}>
-                  {cat.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Payment Method / Wallet Toggle */}
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
-              Payment Method / Wallet *
-            </label>
-            <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100/90 dark:bg-slate-800/90 rounded-2xl border border-slate-200/70 dark:border-slate-700/70">
-              <button
-                type="button"
-                onClick={() => setPaymentMethod('UPI')}
-                className={`py-2 px-3 text-xs sm:text-sm font-bold rounded-xl flex items-center justify-center gap-2 transition-all ${
-                  paymentMethod === 'UPI'
-                    ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs border border-slate-200/60 dark:border-slate-700/60 ring-2 ring-indigo-500/10'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
+          {type !== 'transfer' && (
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
+                Category *
+              </label>
+              <select
+                value={categoryId}
+                onChange={(e) => setCategoryId(e.target.value)}
+                className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
               >
-                <Smartphone size={15} className={paymentMethod === 'UPI' ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400'} />
-                <span>UPI / Online</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setPaymentMethod('Cash')}
-                className={`py-2 px-3 text-xs sm:text-sm font-bold rounded-xl flex items-center justify-center gap-2 transition-all ${
-                  paymentMethod === 'Cash'
-                    ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-xs border border-slate-200/60 dark:border-slate-700/60 ring-2 ring-emerald-500/10'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <Banknote size={15} className={paymentMethod === 'Cash' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'} />
-                <span>Liquid Cash</span>
-              </button>
+                {availableCategories.map((cat) => (
+                  <option key={cat.id} value={cat.id} style={optionDot(cat.color)}>
+                    {cat.name}
+                  </option>
+                ))}
+              </select>
             </div>
-          </div>
+          )}
+
+          {/* Accounts */}
+          {type === 'transfer' ? (
+            <div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="tx-from" className={LABEL_CLASS}>From account *</label>
+                  <AccountSelect id="tx-from" value={accountId} onChange={(id) => choosePair(alignPaymentMethod(paymentMethod, accountType(id)), id)} />
+                </div>
+                <div>
+                  <label htmlFor="tx-to" className={LABEL_CLASS}>To account *</label>
+                  <AccountSelect
+                    id="tx-to"
+                    value={transferToAccountId === accountId ? '' : transferToAccountId}
+                    onChange={(id) => {
+                      setTransferToAccountId(id);
+                      setError('');
+                    }}
+                    excludeId={accountId}
+                  />
+                </div>
+              </div>
+              <p className="mt-1.5 text-xs text-fg-muted">
+                Moves money between your own accounts. It does not count as income or an expense.
+              </p>
+            </div>
+          ) : (
+            <MethodAccountFields
+              idPrefix="tx"
+              paymentMethod={paymentMethod}
+              accountId={accountId}
+              onChange={choosePair}
+              wasCorrected={wasCorrected}
+            />
+          )}
 
           {/* Tags */}
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
               Tags
             </label>
             <div className="flex flex-wrap gap-1.5 mb-2">
               {tags.map((tag) => (
                 <span
                   key={tag}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-medium rounded-full"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 bg-muted text-fg text-xs font-medium rounded-full"
                 >
-                  <TagIcon size={12} className="text-slate-400 dark:text-slate-500" />
+                  <TagIcon size={12} className="text-fg-subtle" />
                   {tag}
                   <button
                     type="button"
                     onClick={() => handleRemoveTag(tag)}
-                    className="hover:text-rose-500 ml-0.5"
+                    aria-label={`Remove tag ${tag}`}
+                    className="hover:text-expense-text px-1.5 -mr-1.5"
                   >
                     ×
                   </button>
@@ -343,12 +420,12 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     handleAddTag();
                   }
                 }}
-                className="flex-1 px-3.5 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl text-xs outline-none focus:border-indigo-500"
+                className="flex-1 min-w-0 min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
               />
               <button
                 type="button"
                 onClick={handleAddTag}
-                className="px-3 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-medium rounded-xl transition"
+                className="btn btn-secondary min-h-[44px]"
               >
                 Add
               </button>
@@ -357,7 +434,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
           {/* Notes */}
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
               Notes (Optional)
             </label>
             <textarea
@@ -365,17 +442,17 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               placeholder="Add details, receipt items, or comments..."
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              className="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 text-slate-800 dark:text-white text-xs outline-none transition"
+              className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
             />
           </div>
 
           {/* Receipt Attachment */}
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
               Receipt / Bill Image (Optional)
             </label>
             {receiptUrl ? (
-              <div className="relative inline-block border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden p-1 bg-slate-50 dark:bg-slate-800 group">
+              <div className="relative inline-block border border-line rounded-xl overflow-hidden p-1 bg-muted group">
                 <img
                   src={receiptUrl}
                   alt="Receipt Preview"
@@ -384,16 +461,16 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setReceiptUrl(undefined)}
-                  className="absolute top-2 right-2 p-1.5 bg-rose-600 text-white rounded-lg opacity-90 hover:opacity-100 shadow transition"
+                  className="absolute top-2 right-2 p-1.5 bg-expense text-white rounded-lg opacity-90 hover:opacity-100 shadow transition-colors"
                   title="Remove receipt"
                 >
                   <Trash2 size={14} />
                 </button>
               </div>
             ) : (
-              <label className="flex flex-col items-center justify-center p-4 border-2 border-dashed border-slate-200 dark:border-slate-700 rounded-xl hover:border-indigo-400 cursor-pointer bg-slate-50/50 dark:bg-slate-800/40 hover:bg-indigo-50/20 dark:hover:bg-indigo-950/20 transition">
-                <Upload size={20} className="text-slate-400 dark:text-slate-500 mb-1" />
-                <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">Click to upload receipt photo (Max 2MB)</span>
+              <label className="flex flex-col items-center justify-center p-4 border-2 border-dashed border-line rounded-xl hover:border-accent cursor-pointer bg-muted hover:bg-accent-soft transition-colors">
+                <Upload size={20} className="text-fg-subtle mb-1" />
+                <span className="text-xs text-fg-muted font-medium">Click to upload receipt photo (Max 2MB)</span>
                 <input
                   type="file"
                   accept="image/*"
@@ -404,21 +481,24 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             )}
           </div>
 
-          {/* Footer Submit Buttons */}
-          <div className="pt-2 flex items-center justify-end gap-3 border-t border-slate-100 dark:border-slate-800">
+          </div>
+
+          <div className="border-t border-line pb-safe">
+          <div className="px-4 sm:px-6 py-3 flex items-center justify-end gap-3">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2.5 text-sm font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition"
+              className="btn text-fg-muted hover:text-fg hover:bg-muted"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="px-6 py-2.5 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-md shadow-indigo-200 dark:shadow-none hover:shadow-lg transition"
+              className="btn btn-primary"
             >
               {transactionToEdit ? 'Save Changes' : 'Add Transaction'}
             </button>
+          </div>
           </div>
         </form>
       </div>

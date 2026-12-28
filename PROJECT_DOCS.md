@@ -1,26 +1,26 @@
 # Project Build & Architecture Document: TrackWise Pro
 
-**Version:** 1.1.0  
-**Last Updated:** November 2026  
+**Version:** 2.0.0  
+**Last Updated:** December 28, 2026  
 **Author / Engineering Team:** TrackWise Pro Development Team  
-**Status:** Production-Ready / Continuous Deployment  
+**Status:** v1.1.0 deployed for personal use. v2.0.0 (multi-account upgrade and hardening) is committed on the `stage-1-hardening` branch and not yet deployed to `main` (see Section 8 for open items)  
 
 ---
 
 ## 1. Project Overview & Core Purpose
 
 ### 1.1 Executive Summary
-**TrackWise Pro** is an open, modern, privacy-first personal finance tracking progressive web application (PWA). Engineered specifically around hybrid payment ecosystems (with first-class support for Indian UPI, cash, credit/debit cards, and bank transfers), TrackWise Pro eliminates user dependency on closed, subscription-gated third-party financial servers by adopting a **Local-First, Cloud-Synced Hybrid Architecture**.
+**TrackWise Pro** is an open, modern, privacy-first personal finance tracking progressive web application (PWA). Engineered specifically around hybrid payment ecosystems (any number of bank, cash, credit card and wallet accounts), TrackWise Pro eliminates user dependency on closed, subscription-gated third-party financial servers by adopting a **Local-First, Cloud-Synced Hybrid Architecture**.
 
 ### 1.2 Target Users & Market Positioning
-- **Digital & Cash Transactors**: Users in hybrid cash/digital economies (specifically UPI users in India) who need transparent split tracking between virtual and physical wallets without rounding errors.
+- **Digital & Cash Transactors**: Users in hybrid cash/digital economies (specifically UPI users in India) who need clear tracking across several accounts, without rounding errors.
 - **Privacy-Conscious Individuals**: Users who refuse to transmit sensitive financial ledgers, salary slips, and bank account credentials to proprietary fintech backends.
 - **Cross-Device Mobile & Desktop Users**: Users requiring a lightweight, installable PWA that functions seamlessly across desktop browsers (Chrome, Opera, Edge, Brave, Safari), mobile browsers, and standalone PWA installations with resilient offline support.
 
 ### 1.3 Core Value Proposition
 1. **True Data Ownership**: The application has no proprietary database backend. Data resides directly in the browser's persistent storage (IndexedDB with storage persistence lock) and synchronizes bidirectionally to a private spreadsheet on the user's personal Google Drive account.
 2. **Instant Zero-Latency UI**: All ledger queries, analytics, category filters, and budget recalculations execute client-side in sub-millisecond timeframes.
-3. **Automated Multi-Sheet Spreadsheet Architecture**: Syncs with Google Sheets via a structured 6-sheet schema (`Transactions`, `UPI Expenses`, `Cash Expenses`, `Budgets`, `Accounts`, `Recurring Bills`) allowing users to execute external analysis, pivot tables, or backups directly in Google Sheets.
+3. **Automated Multi-Sheet Spreadsheet Architecture**: Syncs with Google Sheets via a structured 9-tab schema (`Transactions`, `Budgets`, `Recurring Bills`, `Accounts`, `Categories`, `PaymentMethods`, `Receipts`, and the read-only `UPI Expenses` and `Cash Expenses` views) allowing users to execute external analysis, pivot tables, or backups directly in Google Sheets.
 4. **Direct Redirect Flow with PKCE S256 & CSRF Protection**: Uses Google's official OAuth 2.0 Authorization Code Flow (`response_type=code`) with PKCE (`code_challenge` / `code_verifier` S256) and CSRF `state` verification stored in `localStorage` with a 10-minute expiry—eliminating popup blockers, COOP (`Cross-Origin-Opener-Policy`) conflicts, and third-party cookie failures across desktop and mobile devices.
 5. **XSS-Proof HttpOnly Cookies & Silent Token Refresh**: Refresh tokens are stored strictly inside an `HttpOnly; Secure; SameSite=Lax; Path=/api/auth` cookie (never accessible to JavaScript), auto-refreshed via `/api/auth/refresh` without hourly reconnect banners.
 6. **Native iOS 16.4+ & Android PWA Direct Redirect Support**: Standalone Home Screen PWAs handle top-level OAuth navigation natively through in-app authentication sheets, persisting HttpOnly cookies and IndexedDB state directly inside the installed container without manual pairing codes.
@@ -54,20 +54,26 @@ TrackWise Pro is constructed using a high-performance, strictly typed modern web
 ### 2.3 Visualization, Utilities & Icons
 | Package | Version | Purpose |
 | :--- | :--- | :--- |
-| **Data Visualization** | [Recharts](https://recharts.org/) | `^2.15.0` | SVG-based responsive charting (Area, Bar, Pie, Radar charts) |
+| **Data Visualization** | [Recharts](https://recharts.org/) | `^2.15.0` | SVG-based responsive charting (Bar and Pie charts) |
 | **Iconography** | [Lucide React](https://lucide.dev/) | `^0.468.0` | Comprehensive financial, navigation, and state SVG icons |
 | **Date Engine** | [date-fns](https://date-fns.org/) | `^4.1.0` | Lightweight, immutable date manipulation and formatting |
-| **Micro-Interactions** | [canvas-confetti](https://github.com/catdad/canvas-confetti) | `^1.9.4` | Canvas-based celebratory particle FX for budget/goal milestones |
+| **IndexedDB Wrapper** | [idb](https://github.com/jakearchibald/idb) | `^8.0.4` | Promise-based IndexedDB access |
 
-### 2.4 Cloud & External APIs
+### 2.4 Testing (development only)
+| Package | Version | Purpose |
+| :--- | :--- | :--- |
+| **Test Runner** | [Vitest](https://vitest.dev/) | `^5.1.2` | Unit tests (`npm test`) |
+| **IndexedDB Stub** | [fake-indexeddb](https://github.com/dumbmatter/fakeIndexedDB) | `^6.2.9` | Runs storage and migration tests in Node |
+
+### 2.5 Cloud & External APIs
 | Service / Endpoint | Version / URL | Purpose |
 | :--- | :--- | :--- |
-| **Google OAuth 2.0 Endpoint** | `https://accounts.google.com/o/oauth2/v2/auth` | Direct full-page redirect implicit authorization (`response_type=token`) |
-| **Google Token Revocation** | `https://oauth2.googleapis.com/revoke` | Best-effort REST token revocation on sign-out |
+| **Google OAuth 2.0 Endpoint** | `https://accounts.google.com/o/oauth2/v2/auth` | Full-page redirect, Authorization Code Flow with PKCE (`response_type=code`) |
+| **Google Token Revocation** | `https://oauth2.googleapis.com/revoke` | Token revocation on sign-out and disconnect; the result is reported back to the app |
 | **Google UserInfo API** | `https://www.googleapis.com/oauth2/v3/userinfo` | Authenticated Google user profile & avatar retrieval |
-| **Google Drive API** | `v3` | Spreadsheet file discovery, metadata validation, and workbook lookup |
+| **Google Drive API** | `v3` | Finding the TrackWise spreadsheet; storing receipt photos too large for a cell |
 | **Google Sheets API** | `v4` | Workbook creation, `ensureSheetsExist`, `values:batchGet`, and atomic `values:batchUpdate` |
-| **Web Service Worker** | Cache API (`trackwise-v3`) | Static asset caching (stale-while-revalidate), network-first HTML navigation, and Google domain bypass |
+| **Web Service Worker** | Cache API (`trackwise-v5`) | Offline launch: network-first pages with a saved copy, cached build files, and no caching of `/api/*` or other sites |
 
 ---
 
@@ -77,7 +83,8 @@ The project follows a modular, feature-oriented structure separating state conte
 
 ```
 c:\Users\kitch\OneDrive\Documents\Expense Tracker\
-├── .env                              # Local environment variables (VITE_GOOGLE_CLIENT_ID)
+├── .env                              # Local environment variables (client ID and secret; never commit)
+├── .github/workflows/ci.yml          # Build and unit tests on every push and pull request
 ├── .env.example                      # Documented template for environment setup
 ├── .gitignore                        # Git exclusion rules (node_modules, dist, .env)
 ├── index.html                        # HTML5 SPA entry point, zero-flash theme script, splash screen
@@ -86,9 +93,16 @@ c:\Users\kitch\OneDrive\Documents\Expense Tracker\
 ├── postcss.config.js                 # PostCSS plugin registration (Tailwind, Autoprefixer)
 ├── PROJECT_DOCS.md                   # Complete Project Build & Architecture Document
 ├── README.md                         # Project introduction and quick-start instructions
+├── TrackWise_Project_Summary.docx    # Pre-Stage-1 project summary & launch research notes
 ├── tailwind.config.js                # Design tokens, color palette, animations, and container specs
 ├── tsconfig.json                     # TypeScript compiler options and strictness rules
 ├── vite.config.ts                    # Vite dev server (port 5173) & Rollup manual chunk splitting
+├── vitest.config.ts                  # Unit test configuration
+│
+├── api/auth/                         # Vercel serverless functions
+│   ├── exchange.ts                   # Exchanges the OAuth code, sets the HttpOnly refresh cookie
+│   ├── refresh.ts                    # Issues a fresh access token from the cookie
+│   └── logout.ts                     # Revokes the token and ends the session
 │
 ├── public/                           # Static production assets
 │   ├── apple-touch-icon.png          # iOS home screen web-clip icon
@@ -96,65 +110,66 @@ c:\Users\kitch\OneDrive\Documents\Expense Tracker\
 │   ├── icon-192.png                  # Standard 192x192 PWA launcher icon
 │   ├── icon-512.png                  # High-density 512x512 PWA splash icon
 │   ├── manifest.json                 # Web App Manifest (PWA installation metadata)
-│   └── sw.js                         # Service Worker v3 (network-first HTML, Google API bypass, asset cache)
+│   └── sw.js                         # Service Worker v5 (/api bypass, fresh HTML, offline copy of the app)
 │
 └── src/                              # Application source tree
-    ├── App.tsx                       # Master root orchestrator (Tab routing, startup cloud pull, 1.5s debounce sync)
+    ├── App.tsx                       # Tab and legal-page routing, sync triggers, notices
     ├── index.css                     # Global Tailwind directives, scrollbar rules, custom utilities
-    ├── main.tsx                      # React 18 StrictMode DOM mount point, ErrorBoundary & SW registration
+    ├── main.tsx                      # React mount point, ErrorBoundary, SW registration, disconnect listener
     ├── registerServiceWorker.ts      # Service Worker lifecycle registration helper
     │
-    ├── components/                   # Modular UI presentation and domain components
-    │   ├── analytics/
-    │   │   └── AnalyticsReports.tsx  # Advanced trends, category distributions, spending radar, bar charts
-    │   ├── auth/
-    │   │   └── LoginPortal.tsx       # Entry login gate with loading spinner, inline OAuth error banner & offline mode
-    │   ├── budgets/
-    │   │   └── BudgetManager.tsx     # Monthly budget limits, progress indicators, alert thresholds
-    │   ├── common/
-    │   │   ├── CategoryIcon.tsx      # Dynamic category icon resolver with fallback glyphs
-    │   │   └── ErrorBoundary.tsx     # React component crash boundary with recovery UI
-    │   ├── dashboard/
-    │   │   └── OverviewDashboard.tsx # Executive finance view (Expandable cards, stacked UPI/Cash pills, charts)
-    │   ├── layout/
-    │   │   ├── Header.tsx            # Top bar (Currency pill, cloud sync status, no-referrer avatar + fallback, menu)
-    │   │   └── Navbar.tsx            # Desktop navigation tabs / Mobile bottom sticky navigation bar
-    │   ├── modals/
-    │   │   ├── BudgetModal.tsx       # Create/edit budget allocation modal
-    │   │   ├── CsvImportModal.tsx    # Drag-and-drop CSV parser and bulk transaction importer
-    │   │   ├── ExportModal.tsx       # Filterable JSON/CSV ledger data export modal
-    │   │   ├── RecurringModal.tsx    # Create/edit recurring bill subscription modal
-    │   │   └── TransactionModal.tsx  # Create/edit income/expense entry modal
-    │   ├── recurring/
-    │   │   └── RecurringManager.tsx  # Recurring bills & subscription manager (Frequencies, due tracking)
-    │   ├── settings/
-    │   │   └── SettingsView.tsx      # Categories, payment methods, Google Drive status, JSON/CSV backup & wipe
-    │   └── transactions/
-    │       └── TransactionList.tsx   # Paginated, filterable, multi-sort transaction ledger
+    ├── __tests__/                    # Vitest unit tests and an in-memory fake of the Google APIs
     │
-    ├── constants/
-    │   └── defaults.ts               # Default categories, payment methods, icons, colors, and initial seed datasets
+    ├── components/
+    │   ├── accounts/                 # AccountManager, AccountForm, DeleteAccountDialog
+    │   ├── analytics/                # AnalyticsReports, AccountSummary (per-account table)
+    │   ├── auth/LoginPortal.tsx      # Login gate, OAuth errors, offline mode, disconnect result
+    │   ├── budgets/BudgetManager.tsx # Monthly limits and alerts
+    │   ├── common/                   # AccountFilter, AccountSelect, PaymentMethodSelect, Dialog, Notice,
+    │   │                             #   useTransactionDisplay, CategoryIcon, iconRegistry, ErrorBoundary,
+    │   │                             #   CrashRecovery, MethodAccountFields, formStyles, EmptyState,
+    │   │                             #   PageSkeleton, ProgressBar, chartTheme, accountTiles
+    │   ├── dashboard/                # OverviewDashboard, SpendHero, StatCard, AccountStrip (balances and spending per account)
+    │   ├── layout/                   # Header (sync status, menus), Navbar (icon rail and bottom bar), Brand
+    │   ├── legal/                    # LegalPage (/privacy and /terms), LegalLinks
+    │   ├── modals/                   # Transaction, Recurring, Budget, Export, CsvImport, CsvPreviewTable
+    │   ├── recurring/RecurringManager.tsx
+    │   ├── settings/                 # SettingsView, DisconnectSection
+    │   └── transactions/             # TransactionList, MoveTransactionsDialog
+    │
+    ├── config/appConfig.ts           # App name, support email, legal date, Google permissions link
+    ├── constants/defaults.ts         # Default categories, payment methods, sample data
     │
     ├── context/
-    │   ├── ExpenseContext.tsx        # Central financial state machine (Transactions, exact balances, filters)
-    │   └── GoogleAuthContext.tsx     # OAuth 2.0 Direct Redirect auth, CSRF state check, token expiry, Drive/Sheets sync
+    │   ├── ExpenseContext.tsx        # Financial state, actions, filters, saving
+    │   └── GoogleAuthContext.tsx     # OAuth redirect, tokens, sync lock and status
     │
     ├── services/
-    │   └── googleSheetsService.ts    # REST client for Google Drive v3 & Google Sheets v4 API (6-sheet engine)
+    │   ├── disconnect.ts             # Revoke Google access and erase local data
+    │   ├── googleSheetsService.ts    # Pull, merge and push cycle
+    │   └── sheets/
+    │       ├── googleApi.ts          # Authenticated requests and error handling
+    │       ├── merge.ts              # Revision-based merging and tombstone expiry
+    │       ├── receipts.ts           # Receipt photos in Google Drive
+    │       └── schema.ts             # Tab columns, row reading and writing, header checks
     │
-    ├── types/
-    │   └── index.ts                  # Canonical TypeScript interfaces, type unions, and API contracts
+    ├── types/index.ts                # Canonical TypeScript interfaces
     │
     └── utils/
-        ├── formatters.ts             # Currency (INR, decimal-accurate), date parsers, payment method normalizers
-        └── storage.ts                # Namespaced LocalStorage persistence, seed guards, CSV/JSON encoders
+        ├── accounts.ts               # Balances, transfers, legacy migration, reassignment
+        ├── backup.ts                 # JSON backup and restore
+        ├── csvImport.ts              # CSV parsing, type detection, duplicate checks
+        ├── dates.ts                  # Strict date parsing
+        ├── formatters.ts             # Currency, dates, payment method labels
+        ├── idbStorage.ts             # IndexedDB per user, upgrades, sample data, wipe
+        └── storage.ts                # Settings and CSV export
 ```
 
 ---
 
 ## 4. System Architecture & Data Flow
 
-TrackWise Pro utilizes a **Local-First, Dual-Tier Storage Architecture** paired with a **Popup-Free OAuth 2.0 Direct Redirect Flow**. User actions commit instantaneously to local state and `localStorage`, while an asynchronous synchronization engine debounces and pushes updates to Google Sheets in the background.
+TrackWise Pro utilizes a **Local-First, Dual-Tier Storage Architecture** paired with a **Popup-Free OAuth 2.0 Direct Redirect Flow**. User actions update local state immediately and are saved to IndexedDB, while an asynchronous synchronization engine debounces and pushes updates to Google Sheets in the background.
 
 ### 4.1 High-Level Architecture Diagram
 
@@ -165,16 +180,17 @@ flowchart TD
     subgraph ClientLayer [Client Execution Context]
         ReactApp --> StateEngine[ExpenseContext State Machine\nActive Views + Tombstone Store]
         StateEngine --> Calculation[Financial Engine: Exact Balances & Stats]
-        StateEngine -->|Synchronous Write with rev + Tombstones| LocalStore[(Browser LocalStorage\ntrackwise_*)]
+        StateEngine -->|Async Write with rev + Tombstones| LocalStore[(IndexedDB\ntrackwise_pro_db)]
         
-        SW[Service Worker sw.js v3] -.->|Caches Static Assets Only\nNetwork-First HTML & Google Bypass| ReactApp
+        SW[Service Worker sw.js v5] -.->|Offline Copy of the App\nFresh HTML & API Bypass| ReactApp
     end
 
     subgraph SyncEngine [Hardened Multi-Device Sync & Redirect Auth Engine]
         ReactApp --> AuthContext[GoogleAuthContext]
-        AuthContext -->|Full-Page Redirect + CSRF State| OAuthEndpoint[Google OAuth 2.0\n/o/oauth2/v2/auth]
-        OAuthEndpoint -->|Redirect #access_token Hash| HashParser[Module-Level Hash Consumer\nScrubs URL via replaceState]
-        HashParser --> AuthContext
+        AuthContext -->|Full-Page Redirect + PKCE + CSRF State| OAuthEndpoint[Google OAuth 2.0\n/o/oauth2/v2/auth]
+        OAuthEndpoint -->|Redirect ?code and state| CodeParser[Module-Level Code Consumer\nScrubs URL via replaceState]
+        CodeParser --> AuthContext
+        AuthContext -->|Exchange / Refresh / Logout| AuthAPI[Vercel Functions /api/auth/*\nHttpOnly Refresh Cookie]
         StateEngine -.->|1.5s Debounced / 15s Focus / Online Trigger| Mutex[Web Locks Mutex\ntrackwise_sheets_sync]
         Mutex --> MergeEngine[Pull-Before-Push Merge Engine\nrev -> updatedAt -> 30d Prune]
         MergeEngine --> GoogleSheetsClient[googleSheetsService.ts]
@@ -184,7 +200,7 @@ flowchart TD
         AuthContext -->|Profile Lookup| UserInfoAPI[Google UserInfo v3 API]
         GoogleSheetsClient -->|Drive API v3: Find Spreadsheet| DriveAPI[Google Drive REST API]
         GoogleSheetsClient -->|Sheets API v4: batchGet, batchClear, batchUpdate| SheetsAPI[Google Sheets REST API]
-        DriveAPI --> TargetSheet[TrackWise Pro Spreadsheet\n6 Managed Sheets]
+        DriveAPI --> TargetSheet[TrackWise Pro Spreadsheet\n9 Managed Tabs]
         SheetsAPI --> TargetSheet
     end
 ```
@@ -222,63 +238,100 @@ flowchart TD
 4. **Live-Index Incremental Sync Engine & Mutex Web Locks**:
    - Every sync (`performSync`) acquires a cross-tab mutex via the browser **Web Locks API** (`navigator.locks.request('trackwise_sheets_sync', ...)`).
    - Inside the lock, `performSync` pulls remote rows first via `values:batchGet` and constructs a live `Map<id, actualSheetRowNumber>` directly from the pulled response (never relying on stale local row caches).
-   - Local and remote records (`Transactions`, `Budgets`, `Recurring Bills`) are reconciled using monotonic `rev` precedence and `updatedAt` timestamps.
+   - All seven record types (transactions, budgets, recurring items, accounts, categories, payment methods, receipts) are reconciled using monotonic `rev` precedence and `updatedAt` timestamps.
    - If nothing changed remotely (`!remoteChanged`), write calls are skipped entirely.
-   - Only modified rows are updated at their live `actualSheetRowNumber` via `values:batchUpdate`, and brand-new rows are appended via `values:append`. `values:batchClear` + full rewrites are strictly reserved for initial setup or 30-day tombstone pruning.
+   - Only modified rows are updated at their live `actualSheetRowNumber` via `values:batchUpdate`, and brand-new rows are appended via `values:append`. `values:batchClear` + full rewrites are reserved for 30-day tombstone pruning, and never run while the Sheet contains a row that could not be read.
+   - Syncing waits until the signed-in user's IndexedDB data has loaded. Edits made while a sync is running are merged with its result, not overwritten.
 
 ---
 
 ## 5. Database Schema & Data Models
 
-### 5.1 Browser Storage Keys (`localStorage` & `sessionStorage`)
+### 5.1 Browser Storage
 
-#### Financial & App State Keys (`src/utils/storage.ts` & `index.html`)
-*Note: `ExpenseContext.tsx` persists full arrays (including soft-delete tombstones) under these keys and exposes active-only filtered views (`!isDeleted`) to all UI components while exposing full arrays (`allTransactions`, `allBudgets`, `allRecurring`) to the sync engine.*
+#### Financial data: IndexedDB (`src/utils/idbStorage.ts`)
+Database `trackwise_pro_db`, version 2 (version 2 added `accounts`). Every record is keyed by `[namespace, id]`, where the namespace is the signed-in email or `guest`. All collections keep soft-delete tombstones; the UI only shows active records.
 
-| Storage | Key Name | Type | Description |
-| :--- | :--- | :--- | :--- |
-| `localStorage` | `trackwise_transactions_v1` | `Transaction[]` | Full transaction ledger including `rev`, `updatedAt`, and soft-delete tombstones |
-| `localStorage` | `trackwise_categories_v1` | `Category[]` | Custom and default category definitions with icons and colors |
-| `localStorage` | `trackwise_payment_methods_v1` | `PaymentMethodItem[]` | Configured payment methods (UPI, Cash, Credit Card, Bank, etc.) |
-| `localStorage` | `trackwise_budgets_v1` | `Budget[]` | Category budget caps including `rev`, `updatedAt`, and soft-delete tombstones |
-| `localStorage` | `trackwise_recurring_v1` | `RecurringTransaction[]` | Subscriptions & bills including `rev`, `updatedAt`, and soft-delete tombstones |
-| `localStorage` | `trackwise_settings_v1` | `UserSettings` | Currency formatting, notifications, and app preferences |
-| `localStorage` | `trackwise_is_initialized_v1` | `'true'` | Guard flag preventing demo data from re-seeding after user wipes data |
-| `localStorage` | `trackwise_theme` | `'dark' \| 'light'` | Persisted theme preference read before React mounts for zero-flash rendering |
+| Object store | Contents | Synced to Google Sheets |
+| :--- | :--- | :--- |
+| `transactions` | Transaction ledger, including receipt images | Yes; large receipt photos go to Drive (see `Receipts` below) |
+| `budgets` | Monthly category limits | Yes |
+| `recurring` | Recurring bills and income | Yes |
+| `accounts` | Bank, cash, credit card and wallet accounts | Yes |
+| `categories` | Default and custom categories | Yes |
+| `paymentMethods` | Default and custom payment methods | Yes |
 
-#### Authentication & Cloud Sync Keys (`src/context/GoogleAuthContext.tsx`)
-| Storage | Key Name | Type | Description |
-| :--- | :--- | :--- | :--- |
-| `localStorage` | `trackwise_google_user` | `GoogleUser` (JSON) | Cached Google user profile (`id`, `name`, `email`, `picture`) |
-| `localStorage` | `trackwise_google_token` | `string` | Active OAuth 2.0 Bearer access token |
-| `localStorage` | `trackwise_google_expires_at` | `string` (epoch ms) | Access token expiration timestamp (checked with 60s safety buffer) |
-| `localStorage` | `trackwise_offline_mode` | `'true' \| 'false'` | Tracks whether user bypassed login into local-only offline mode |
-| `localStorage` | `trackwise_sheet_id` | `string` | Linked Google Spreadsheet ID |
-| `localStorage` | `trackwise_sheet_url` | `string` | Direct Google Sheets browser URL |
-| `localStorage` | `trackwise_last_sync` | `string` (ISO 8601) | Timestamp of last completed cloud pull/push |
-| `localStorage` | `trackwise_custom_client_id` | `string` | Legacy fallback Client ID (only used if `VITE_GOOGLE_CLIENT_ID` is empty) |
-| `sessionStorage` | `trackwise_oauth_state` | `string` | Short-lived CSRF nonce validated on OAuth redirect callback |
+Older `trackwise_*_v1` financial keys in `localStorage` are migrated into IndexedDB when a user's data loads.
 
-### 5.2 Google Sheets 6-Tab Workbook Schema
+#### Accounts and transfers (`src/utils/accounts.ts`)
+- **Account**: `id`, `name`, `type` (`bank`, `cash`, `credit_card`, `wallet`), `openingBalance` (negative for money owed), `isDefault`, `isArchived`, `createdAt`, `updatedAt`.
+- **Transaction**: `type` is `expense`, `income` or `transfer`. `accountId` is required. A transfer also has `transferToAccountId`.
+- **Balance** = opening balance + income − expenses − transfers out + transfers in. The combined total includes archived accounts.
+- **Transfers** move money between the user's own accounts. They are never counted as income or expenses in the dashboard, budgets, reports or exports.
+- **Payment method and account pairs**: `Cash` goes only with `cash` accounts; every other method goes only with `bank`, `wallet` and `credit_card` accounts. Transfers can use any two accounts. The transaction and recurring forms choose the payment method first, offer only accounts that fit, and block saving a pair that does not. If a saved record has a pair that does not fit, the form keeps the account, corrects the method, and says so.
+- **Moving transactions** to another account changes the payment method only if it would not fit the new account.
+- **Deleting an account** moves its transactions, recurring items and opening balance to another account, so the total does not change. Transfers between the two accounts are removed.
+
+#### Migration from the two-wallet version
+Runs on every load and only touches records without an account, so it is safe to repeat:
+1. If there are no accounts, `UPI / Primary Bank` (`acc_upi_primary`, default) and `Cash` (`acc_cash`) are created with an opening balance of 0.
+2. Transactions and recurring items paid with `Cash` go to `Cash`; everything else goes to `UPI / Primary Bank`. Each account's balance equals the old wallet balance.
+3. The account IDs are fixed, so several devices that migrate the same data produce the same accounts.
+
+#### Settings and session: `localStorage`
+| Key | Description |
+| :--- | :--- |
+| `trackwise_settings_v1` | Currency, theme, and display preferences |
+| `trackwise_theme` | Theme read before React mounts |
+| `trackwise_init_<namespace>` | Prevents sample data from being added twice in offline mode |
+| `trackwise_dismiss_ios_tip` | Hides the iOS install tip |
+| `trackwise_auth_user` | Cached Google profile |
+| `trackwise_auth_token` | Short-lived Google access token |
+| `trackwise_auth_expires_at` | Access token expiry (epoch ms) |
+| `trackwise_offline_mode` | Whether the user chose offline mode |
+| `trackwise_sheet_id`, `trackwise_sheet_url` | Linked Google Sheet |
+| `trackwise_last_sync` | Time of the last completed sync |
+| `trackwise_custom_google_client_id` | Legacy fallback client ID |
+| `trackwise_adopt_guest` | Set when an offline user signs in, so their offline data moves into the account |
+| `trackwise_logout_pending` | Sign-out could not reach the server; finished on the next visit |
+| `trackwise_oauth_pkce` | PKCE verifier and CSRF state, valid for 10 minutes |
+
+The refresh token is not in browser storage. It is kept in the `trackwise_refresh_token` HttpOnly cookie.
+
+### 5.2 Google Sheets 9-Tab Workbook Schema
 
 The application creates and maintains a dedicated Google Sheets workbook entitled **`TrackWise Pro - Personal Finance`**. Missing/empty `Rev` cells on legacy sheets automatically default to `1`.
 
-#### Sheet 1: `Transactions` (`A1:L`, cleared on `A2:L`)
+#### Protection against manual edits
+| What happened in the Sheet | What TrackWise does |
+| :--- | :--- |
+| A header was renamed, moved or removed | Stops the sync before writing anything, and names the column to fix |
+| A row has an unreadable amount, date, type or ID | Skips the row, shows a warning with the row number, and keeps the local copy |
+| A tab was deleted | Rebuilds it from this device; for `Transactions` and `Budgets` it also says so |
+| The Sheet comes from an older version | Adds the new columns and tabs in place |
+
+Local IndexedDB data is never overwritten by data that could not be read. User text is written as plain text, so it cannot run as a formula. `Row Check` repeats the row's ID; if they differ (an older app version rewrote the row), the newer columns in that row are ignored.
+
+#### Sheet 1: `Transactions` (`A1:P`)
 *Stores every historical transaction record including soft-delete tombstones and monotonic revision numbers.*
 | Col | Field Name | Type | Description / Example |
 | :--- | :--- | :--- | :--- |
 | **A** | ID | `string` | Unique identifier (UUID or `tx_*`) |
 | **B** | Date | `string` | ISO 8601 Date (`YYYY-MM-DD`) |
 | **C** | Title | `string` | Transaction description (e.g., "Grocery Shopping") |
-| **D** | Type | `string` | `expense` \| `income` |
-| **E** | Category ID | `string` | Category ID (e.g., `cat_groceries`) |
+| **D** | Type | `string` | `expense` \| `income` \| `transfer` |
+| **E** | Category ID | `string` | Category ID (e.g., `cat_groceries`); empty for transfers |
 | **F** | Amount | `number` | Monetary value with full decimal precision (`450.50`) |
-| **G** | Payment Method | `string` | `UPI` \| `Cash` \| `Credit Card` \| `Debit Card` \| `Net Banking` |
+| **G** | Payment Method | `string` | `UPI`, `Cash`, or the ID of a custom method |
 | **H** | Notes | `string` | Optional descriptive context |
 | **I** | Tags | `string` | Semicolon-separated tags (`"food;weekend"`) |
 | **J** | Updated At | `string` | ISO timestamp of last modification |
 | **K** | Is Deleted | `boolean` | Soft-delete tombstone flag (`FALSE` / `TRUE`) |
 | **L** | Rev | `number` | Monotonic revision counter (`1`, `2`, `3`...) |
+| **M** | Account ID | `string` | Account; for a transfer, the one the money leaves |
+| **N** | Transfer To Account ID | `string` | Receiving account, transfers only |
+| **O** | Import Key | `string` | Identifies the bank statement row it was imported from |
+| **P** | Row Check | `string` | Copy of the ID |
 
 #### Sheet 2: `UPI Expenses` (`A1:G`, cleared on `A2:H`)
 *Auto-filtered active view containing only non-deleted UPI expenses, with a dynamic `=SUMIFS` total.*
@@ -294,7 +347,9 @@ The application creates and maintains a dedicated Google Sheets workbook entitle
 - **Footer Row**: Labelled **"TOTAL CASH EXPENSES"** with dynamic formula:
   `=SUMIFS(Transactions!F2:F, Transactions!D2:D, "expense", Transactions!G2:G, "Cash", Transactions!K2:K, FALSE)`
 
-#### Sheet 4: `Budgets` (`A1:G`, cleared on `A2:I`)
+Expenses that use a custom payment method appear in neither view, but are always in `Transactions`.
+
+#### Sheet 4: `Budgets` (`A1:G`)
 *Configured monthly spending limits, alert thresholds, tombstones, and revisions.*
 | Col | Field Name | Type | Description / Example |
 | :--- | :--- | :--- | :--- |
@@ -306,14 +361,12 @@ The application creates and maintains a dedicated Google Sheets workbook entitle
 | **F** | Is Deleted | `boolean` | Soft-delete tombstone flag (`FALSE` / `TRUE`) |
 | **G** | Rev | `number` | Monotonic revision counter (`1`, `2`, `3`...) |
 
-#### Sheet 5: `Accounts` (`A1:D`, cleared on `A2:D`)
-*Live account summary recomputed directly from merged active transactions.*
-- **Header (Row 1)**: `Wallet / Account`, `Live Balance`, `Currency`, `Last Synced (UTC)`
-- **Row 2**: `UPI / Online Wallet`, `[Reconciled Net UPI Balance]`, `₹`, `[ISO Timestamp]`
-- **Row 3**: `Liquid Cash Wallet`, `[Reconciled Net Cash Balance]`, `₹`, `[ISO Timestamp]`
-- **Row 4**: `Total Net Balance`, `[UPI Balance + Cash Balance]`, `₹`, `[ISO Timestamp]`
+#### Sheet 5: `Accounts` (`A1:N`)
+*Columns A–D are a readable summary; the records start at column E. `P1:Q1` shows the total balance.*
+- **Summary (A–D)**: `Wallet / Account`, `Live Balance`, `Currency`, `Last Synced (UTC)`
+- **Record (E–N)**: `ID`, `Name`, `Type`, `Opening Balance`, `Is Default`, `Is Archived`, `Created At`, `Updated At`, `Is Deleted`, `Rev`
 
-#### Sheet 6: `Recurring Bills` (`A1:N`, cleared on `A2:N`)
+#### Sheet 6: `Recurring Bills` (`A1:P`)
 *Subscription tracker and repeating bill definitions with monotonic revision tracking and tombstones.*
 | Col | Field Name | Type | Description / Example |
 | :--- | :--- | :--- | :--- |
@@ -331,61 +384,125 @@ The application creates and maintains a dedicated Google Sheets workbook entitle
 | **L** | Rev | `number` | Monotonic revision counter (`1`, `2`, `3`...) |
 | **M** | Updated At | `string` | ISO timestamp of last modification |
 | **N** | Is Deleted | `boolean` | Soft-delete tombstone flag (`FALSE` / `TRUE`) |
+| **O** | Account ID | `string` | Account the item is paid from or into |
+| **P** | Row Check | `string` | Copy of the ID |
+
+#### Sheet 7: `Categories` (`A1:I`)
+`ID`, `Name`, `Type`, `Icon`, `Color`, `Is Default`, `Updated At`, `Is Deleted`, `Rev`. Includes custom categories.
+
+#### Sheet 8: `PaymentMethods` (`A1:G`)
+`ID`, `Label`, `Icon`, `Is Default`, `Updated At`, `Is Deleted`, `Rev`.
+
+#### Sheet 9: `Receipts` (`A1:H`)
+`Transaction ID`, `Storage`, `MIME Type`, `Size (Bytes)`, `Reference`, `Updated At`, `Is Deleted`, `Rev`.
+
+| Storage | When | Reference |
+| :--- | :--- | :--- |
+| `inline` | The encoded photo is at most 45,000 characters (a cell holds 50,000) | The photo itself |
+| `drive` | Larger photos | ID of an image file TrackWise creates in the user's Drive, using the same `drive.file` scope |
+| `local-only` | The upload failed | Empty; the user is warned and the next sync tries again |
 
 ---
 
 ## 6. Core Features & Implementation Details
 
 ### 6.1 Executive Dashboard (`src/components/dashboard/OverviewDashboard.tsx`)
+- **Account Filter & Account Strip**: Balance and period spending for each account plus the combined total. Selecting one filters the Dashboard, Transactions and Reports. Budgets always cover all accounts.
 - **Expandable Metrics Cards (Mobile & Desktop)**:
-  - *Net Savings Card*: Displays net savings, savings rate, and vertically stacked **UPI** and **Cash** balance pills with exact decimal precision (`tabular-nums`, zero rounding, zero horizontal text overlap on compact mobile screens). Expandable on mobile to inspect wallet breakdowns.
+  - *Net Savings Card*: Shows net savings, savings rate, and the total or selected account balance; expands to the period's activity.
   - *Total Income Card*: Displays aggregated period income; expands on click in both mobile and desktop views to show an itemized breakdown of every income source.
-  - *Total Expenses Card*: Displays aggregated period expenses; expands on click to list every expense item.
+  - *You Spent Block (`SpendHero`)*: Comes first. Shows the period's expenses and how much is left of this month's budgets across all accounts; expands on click to list every expense item.
   - *Top Category Card*: Highlights the highest spending category; expands on click to show all expenses in that category.
-- **Dynamic Cash Flow Chart**: Recharts `AreaChart` rendering income versus expenses across periods.
+- **Cash Flow Chart**: Recharts `BarChart` comparing income and expenses across periods.
 - **Category Spend Distribution**: Recharts `PieChart` / `DonutChart` displaying proportional spend breakdown.
 - **Recent Activity Ledger**: Quick-access list of recent transactions with inline edit/delete controls.
 
 ### 6.2 Transaction Management (`src/components/transactions/TransactionList.tsx` & `TransactionModal.tsx`)
-- **Advanced Filtering Engine**: Filter across search keywords, transaction types (`all`, `income`, `expense`), categories, payment methods, and date ranges.
+- **Advanced Filtering Engine**: Filter across search keywords, accounts, transaction types (`all`, `income`, `expense`, `transfer`), categories, payment methods, and date ranges.
 - **Multi-Field Sorting & Pagination**: Sort by date, amount, title, or category; paginate large ledgers smoothly.
 - **Decimal-Accurate Monetary Input**: Preserves exact paise/cents across input, storage, dashboard cards, and Google Sheets sync.
+- **Move to Another Account**: `Select` in the ledger picks income and expenses to move in one step, for example old credit card entries that migration placed in `UPI / Primary Bank`. Only entries shown by the current filters can be moved, and transfers are skipped. Payment methods no longer listed in Settings appear in the filter as "older entries".
 - **Tagging & Notes**: Structured metadata tags and notes per transaction.
+- **Ledger Rows**: A row shows the title, category, account and amount. Opening it shows the payment method, notes, tags and receipt, and on phones also Edit and Delete.
+- **Filters on Phones**: Search and period stay visible. The other filters and the sort order open with **Filters**, which shows how many are set.
 
 ### 6.3 Budgeting & Financial Guardrails (`src/components/budgets/BudgetManager.tsx` & `BudgetModal.tsx`)
 - **Dynamic Progress Meters**: Color-coded utilization bars (`< 70%` Emerald, `70%–90%` Amber, `> 90%` Rose).
-- **Threshold Alerts & Milestones**: Visual warning badges when spending approaches ceilings, plus `canvas-confetti` celebration feedback.
+- **Threshold Alerts**: Visual warning badges when spending approaches or passes a limit.
 
 ### 6.4 Recurring Bills & Subscriptions (`src/components/recurring/RecurringManager.tsx` & `RecurringModal.tsx`)
-- **Frequency Scheduling**: Supports `weekly`, `monthly`, `quarterly`, and `yearly` recurrences with due-date countdowns and header overdue badges.
+- **Frequency Scheduling**: Supports `daily`, `weekly`, `monthly`, and `yearly` recurrences with due-date countdowns and header overdue badges.
 - **One-Click Settlement**: Logs a recurring bill directly as a transaction and advances `nextDueDate`.
 - **Full Cloud Sync**: Syncs bidirectionally with the dedicated `'Recurring Bills'` Google Sheet tab across devices.
 
 ### 6.5 Financial Analytics & Reporting (`src/components/analytics/AnalyticsReports.tsx`)
-- **Income vs. Expense Comparison**: Multi-month bar charts and cash flow visualizations.
-- **Category Radar & Savings Rate Trends**: Spending profile breakdown and monthly retention tracking.
+- **Account Summary**: Income, expenses, transfers in and out, and current balance per account, with a combined row.
+- **Payment Method and Category Breakdown**: Distribution across all payment methods and a category analytics matrix.
+- **Day-of-Week Spending**: Bar chart showing which days have the most spending.
 
 ### 6.6 Header, Navigation & Resilient Avatars (`src/components/layout/Header.tsx` & `Navbar.tsx`)
-- **Cloud Sync Status Pill**: Displays live states (`Synced`, `Syncing...`, `Reconnect` on token expiry, or `Sign in to Backup` in offline mode).
+- **Cloud Sync Status Pill**: Displays live states (`Synced`, `Syncing...`, `Not synced` with a retry, `Reconnect` on token expiry, or `Sign in to Backup` in offline mode).
 - **Resilient Google Profile Avatars**: Renders user photos with `referrerPolicy="no-referrer"` (preventing Google CDN `403` blocks) and automatic `onError` fallback to an initial badge in both `Header.tsx` and `SettingsView.tsx`.
+- **Navigation**: From 1024 px wide, a floating icon rail lists every page. Below that, a bottom bar holds Home, Ledger, the add button, Budgets and More. **More** opens Accounts, Subscriptions & Bills, Analytics & Insights, and Settings.
 - **Global Shortcuts**: Keyboard shortcuts (`N` or `Ctrl/Cmd+K`) open the Add Transaction modal from anywhere.
 
 ### 6.7 Data Portability & Settings (`src/components/settings/SettingsView.tsx`, `CsvImportModal.tsx`, `ExportModal.tsx`)
-- **CSV Bulk Import & Export**: Client-side CSV parser for imports and instant `.csv` / `.json` snapshot exports.
+- **Export**: `.csv` by period, account and type, and a full `.json` backup.
 - **Locked Production OAuth Config**: The custom Client ID input is intentionally omitted from Settings UI so users cannot break cloud sync by misconfiguring credentials.
-- **Clean Data Wipe**: Permanently wipes local transactions while setting `trackwise_is_initialized_v1` so demo seed data does not automatically reappear.
+- **Wipe Data**: Deletes all transactions, budgets and recurring items, on this device and in the Sheet. Accounts and categories are kept, and every opening balance is reset to 0.
+- **Disconnect Google & Clear Local Data**: After confirmation, revokes Google access, erases every user's TrackWise data in the browser, and reloads all open tabs. The Sheet and receipt files stay in the user's Drive. If Google does not confirm the revocation, the login screen links to the Google permissions page.
+- **Sample Data**: Added only in offline mode, never for a signed-in user.
+
+### 6.8 CSV Import Pipeline (`src/utils/csvImport.ts`, `CsvImportModal.tsx`)
+1. **Account first**: the file picker stays disabled until an account is chosen.
+2. **Reading**: handles quoted text, `,` `;` or tab separators, and statements with lines above the header row. Columns are detected and can be changed.
+3. **Type per row**: from debit/credit or withdrawal/deposit columns, a Dr/Cr marker, or signed amounts. If nothing shows the direction, the user must choose. Every row can be overridden.
+4. **Strict dates**: unrecognised dates are flagged, never replaced with today's date. If dates could be day-first or month-first, the app says how it is reading them.
+5. **Duplicates**: rows are compared with the chosen account by date, amount, and normalised description or reference. Matches are skipped, so importing a file twice adds nothing. Two identical purchases on the same day are both kept.
+6. **Import** stays disabled until each problem row is fixed or skipped.
+
+### 6.9 Offline Launch (`public/sw.js`)
+- When the service worker installs, it saves the app page and every JS and CSS file that page needs, so the app opens offline after one online visit.
+- Pages always come from the network when it is available. A new release replaces the saved copy only after all its files have been saved.
+- The web font comes from Google and is not saved, so the app may use a system font offline.
+
+### 6.10 Crash Recovery (`src/components/common/CrashRecovery.tsx`)
+- The crash screen offers **Download JSON Backup** before anything can be erased. It reads IndexedDB directly and saves one file per user on the device.
+- **Erase data and reload** asks for confirmation, then clears IndexedDB, `localStorage`, and the saved copy of the app. The saved copy is kept if the server cannot be reached, because the app could not load without it.
+
+### 6.11 Icons (`src/components/common/iconRegistry.ts`)
+Categories, payment methods and accounts store an icon name. Every name that can be saved must be listed in this file; unknown names show a tag icon. Do not use `import * as` with `lucide-react`: it adds about 750 kB.
+
+### 6.12 Legal Pages (`src/components/legal/LegalPage.tsx`)
+`/privacy` and `/terms` open without signing in. They are linked from the footer, login screen and Settings.
+
+### 6.13 Design Tokens (`src/index.css`, `tailwind.config.js`)
+- Colors are CSS variables with a light and a dark value, so one class (for example `bg-surface` or `text-fg-muted`) works in both themes. Do not add raw Tailwind palette colors or `dark:` color variants.
+- `accent`, `income`, `expense` and `warn` each have a solid for white text (`bg-income`), `-text`, `-soft`, `-line` and `-vivid` (bars and charts only; it is too light for white text). Transfers use `transfer-text` and `transfer-soft`.
+- `hero-*` is the deep emerald of the menu and the main dashboard block, with gold highlights. `tile-*` (mint, peach, butter, sky, lilac) are block colors that carry normal text. `accountTiles.ts` gives each account type its color.
+- Shared classes: `card`, `btn`, `btn-primary`, `btn-secondary`, `icon-btn`, `pill-select`. Form fields use `FIELD_CLASS` in `formStyles.ts`.
+- Use a normal `<select>`: `index.css` styles the open list in browsers that support `appearance: base-select`. Others show their own picker. `optionDot` adds a category color.
+- `glass` (emerald tint, blur, light edge) is for the menu only: a floating bar on phones, a rail (`glass-rail`) on computers. It turns solid without blur support or when the device asks for reduced transparency.
+- The font is Figtree. All digits have equal width (`tabular-nums` on `body`).
+- Animations stop when the device asks for reduced motion.
 
 ---
 
 ## 7. Environment Variables, Configuration & Build Setup
 
 ### 7.1 Environment Variables
-All client-exposed environment variables use the `VITE_` prefix:
+Client-exposed variables use the `VITE_` prefix. The client secret must not:
 
 ```ini
 # .env.example
 # Google Cloud Console OAuth 2.0 Client ID (Web Application type)
 VITE_GOOGLE_CLIENT_ID=your-google-client-id.apps.googleusercontent.com
+
+# Client secret (serverless functions only; never commit or expose to the browser)
+GOOGLE_CLIENT_SECRET=
+
+# Support / grievance email on /privacy and /terms (optional; defaults to support@trackwise.app)
+VITE_SUPPORT_EMAIL=
 ```
 
 > **Security Note:** The Google OAuth Client ID is a public client identifier. Token issuance is strictly restricted by Google Cloud Console's **Authorized JavaScript Origins** and **Authorized Redirect URIs** rules.
@@ -465,11 +582,17 @@ npm run build
 ```
 Emitted `/dist` bundles:
 - `dist/index.html` (~9.9 kB)
-- `dist/assets/index-[hash].css` (~63.6 kB)
-- `dist/assets/index-[hash].js` (~238.3 kB)
-- `dist/assets/vendor-[hash].js` (~252.7 kB)
+- `dist/assets/index-[hash].css` (~64.9 kB)
+- `dist/assets/index-[hash].js` (~301.2 kB)
+- `dist/assets/vendor-[hash].js` (~256.3 kB)
 - `dist/assets/vendor-charts-[hash].js` (~332.3 kB)
-- `dist/assets/vendor-icons-[hash].js` (~780.1 kB)
+- `dist/assets/vendor-icons-[hash].js` (~34.2 kB)
+
+#### Unit Tests
+```bash
+npm test
+```
+On Windows, run builds and tests from PowerShell. They can fail in Git Bash when the working directory has a lowercase drive letter (`c:`).
 
 ### 7.4 Deployment Configuration (Vercel)
 
@@ -479,7 +602,7 @@ Structured for zero-configuration continuous deployment on [Vercel](https://verc
 - **Build Command**: `npm run build`
 - **Output Directory**: `dist`
 - **Install Command**: `npm install`
-- **Environment Variables**: Configure `VITE_GOOGLE_CLIENT_ID` in Vercel Project Settings → Environment Variables.
+- **Environment Variables**: Configure `VITE_GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in Vercel Project Settings → Environment Variables.
 
 ---
 
@@ -489,21 +612,25 @@ Structured for zero-configuration continuous deployment on [Vercel](https://verc
 - [x] **XSS-Proof OAuth Authorization Code Flow (HttpOnly Refresh Cookie)**:
   - Backend serverless routes (`/api/auth/exchange`, `/api/auth/refresh`, `/api/auth/logout`) with 180-day HttpOnly cookie token storage.
   - Silent background token refresh (`getValidAccessToken()`) within 60 seconds of expiration, completely eliminating the hourly reconnect banner.
-  - Dynamically loaded Google Identity Services (`initCodeClient`) with popup authorization and restricted `openid email profile https://www.googleapis.com/auth/drive.file` scope.
-- [x] **Stateless Encrypted iOS PWA Pairing Handoff**:
-  - Zero-serverless-memory handoff endpoint (`/api/auth/handoff`) using Node.js `crypto` AES-256-GCM keyed by `GOOGLE_CLIENT_SECRET` with 2-minute time-to-live (`exp > Date.now()`).
-  - Seamless pairing between Safari browser sessions and standalone iOS PWA containers.
+  - Full-page redirect sign-in with PKCE and CSRF state, limited to the `openid email profile https://www.googleapis.com/auth/drive.file` scopes.
 - [x] **Asynchronous IndexedDB Storage + Persistence Lock + Account Isolation**:
   - High-performance asynchronous storage layer (`idbStorage.ts`) powered by `idb` with per-user account isolation namespaced by user email (`guest` offline fallback).
   - Browser storage persistence locked via `navigator.storage.persist()` on app initialization.
-  - Seamless zero-data-loss migration from legacy `localStorage` on initial startup; `localStorage` strictly reserved for lightweight UI flags (`trackwise_theme`, `trackwise_offline_mode`, `trackwise_is_initialized_v1`).
+  - Seamless zero-data-loss migration from legacy `localStorage` on initial startup; `localStorage` now holds only settings and session values (see Section 5.1).
 - [x] **Live-Index Incremental Sync Engine (No Stale Row Caching)**:
   - Dynamically builds live row index maps (`Map<id, actualSheetRowNumber>`) from pulled `values:batchGet` responses.
   - Granular diff engine: updates modified rows via single-row `values:batchUpdate`, appends new rows via `values:append`, and completely skips all write calls when `!remoteChanged`.
   - Automatic 30-day tombstone purge with clean `values:batchClear` full rewrite strictly reserved for initial setup or tombstone pruning.
-  - Dynamic `=SUMIFS` formulas and wallet balances refreshed atomically in `UPI Expenses`, `Cash Expenses`, and `Accounts`.
-- [x] **PWA Optimization & Service Worker v4**:
-  - `trackwise-v4` Service Worker with strict network-only bypass for all `/api/*` endpoints.
+  - Dynamic `=SUMIFS` formulas and account balances refreshed in `UPI Expenses`, `Cash Expenses`, and `Accounts`.
+- [x] **Stage 1: Foundation & Multi-Account Upgrade** (built, not yet deployed):
+  - Accounts, transfers, and automatic migration from the UPI/Cash version.
+  - Full Sheets sync, including accounts, custom categories, payment methods and receipts, with protection against manual edits.
+  - New CSV import pipeline, legal pages, one-step disconnect, and unit tests.
+- [x] **Stage 1 Hardening** (v2.0.0, on `stage-1-hardening`, not yet deployed to `main`):
+  - Payment method and account rules, bulk move, offline launch, and crash recovery with backup.
+  - Icon bundle reduced from 780 kB to 34 kB, and GitHub Actions checks.
+- [x] **PWA Optimization & Service Worker**:
+  - Service Worker with strict network-only bypass for all `/api/*` endpoints.
   - Clean PNG icons (`icon-192.png`, `icon-512.png`, `apple-touch-icon.png`) declared with separate `any` and `maskable` purposes, preventing launcher icon corruption on Android and iOS.
   - Removed static GIS script tag from `index.html`.
 
@@ -514,12 +641,34 @@ Structured for zero-configuration continuous deployment on [Vercel](https://verc
      - **Authorized redirect URIs**: `http://localhost:5173` and `https://<your-vercel-domain>.vercel.app`.
 2. **Environment Variables**:
    - `VITE_GOOGLE_CLIENT_ID`: Public Google OAuth 2.0 Web Client ID.
-   - `GOOGLE_CLIENT_SECRET`: Private client secret configured in `.env` (for local Vite dev) and in Vercel Project Settings → Environment Variables (for serverless token exchange and PWA pairing).
+   - `GOOGLE_CLIENT_SECRET`: Private client secret configured in `.env` (for local Vite dev) and in Vercel Project Settings → Environment Variables (for serverless token exchange and refresh).
 
-### 8.3 Recommended Next Steps & Roadmap
-- **Multi-Currency & FX Conversion**: Support foreign currency transactions with automatic conversion to the user's base currency.
-- **Biometric App Lock (WebAuthn)**: Optional device PIN / fingerprint lock for enhanced local privacy on shared devices.
-- **Automated PDF Monthly Statements**: Export formatted monthly financial reports and tax-ready category summaries.
+### 8.3 Status Check: December 28, 2026
+- `npm run build` (TypeScript check and Vite build) passes.
+- `npm test` passes: 106 tests covering balances, transfers, migration, payment method rules, bulk moves, crash backups, CSV import, Sheet reading and writing, merging, and full sync cycles against a fake Google API.
+- The main flows were also checked in Microsoft Edge with a simulated Google backend. Sign-in, sync, Drive uploads and token revocation have **not** been tested against real Google services.
+- Offline launch, updating to a new release, bulk move and crash recovery were checked in Microsoft Edge on Windows, not on a phone.
+
+### 8.4 Known Issues
+
+**Sync**
+- [ ] **Mixed versions:** a device still running the two-wallet version does not understand accounts or transfers. Update every device before adding accounts.
+- [ ] **Sample data from earlier versions:** samples that an earlier version already merged into a user's Sheet are not removed automatically.
+
+**Launch requirements**
+- [ ] Export a JSON backup and copy the Google Sheet before deploying. Older versions cannot open the upgraded database.
+- [ ] Test sign-in, sync, receipt upload and disconnect with a real Google account.
+- [ ] Confirm the support email address works, and have the privacy policy and terms reviewed.
+- [ ] Check the OAuth consent screen's publishing status and branding.
+- [ ] Require the CI check before merging to `main` in GitHub. CI reports failures, but does not stop Vercel from deploying by itself.
+
+### 8.5 Roadmap
+1. **Foundation:** built (Stage 1). The open items above remain.
+2. **Fast entry** (not started): typed, voice, and pasted-SMS entry using one shared parser. Public launch follows this step.
+3. **Android app** (not started): capture payment notifications, with the user approving each entry.
+4. **Extras** (not started): safe-to-spend amount, subscription alerts, and shared household tracking.
+
+**Later ideas:** multi-currency support, biometric app lock, PDF monthly statements, and bank sync through Account Aggregator (needs a licence or regulated partner).
 
 ---
-*End of Document. Updated to reflect current codebase architecture and production status.*
+*End of Document. Last checked against the code on December 28, 2026.*

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { X } from 'lucide-react';
 import { useExpense } from '../../context/ExpenseContext';
+import { optionDot } from '../common/optionDot';
 import { Budget } from '../../types';
 
 interface BudgetModalProps {
@@ -85,15 +86,16 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in">
-      <div className="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-2xl shadow-2xl max-w-md w-full overflow-hidden border border-slate-100 dark:border-slate-800 pb-safe sm:pb-0">
-        <div className="flex items-center justify-between px-5 sm:px-6 py-3.5 sm:py-4 border-b border-slate-100 dark:border-slate-800">
-          <h2 className="text-lg sm:text-xl font-bold text-slate-800 dark:text-white">
+    <div className="!m-0 fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 animate-scrim">
+      <div role="dialog" aria-modal="true" aria-labelledby="budgetModal-title" className="animate-sheet bg-surface rounded-t-3xl sm:rounded-2xl shadow-overlay max-w-md w-full overflow-hidden border border-line pb-safe sm:pb-0">
+        <div className="flex items-center justify-between px-5 sm:px-6 py-3.5 sm:py-4 border-b border-line">
+          <h2 id="budgetModal-title" className="text-lg sm:text-xl font-semibold text-fg">
             {budgetToEdit ? 'Edit Budget' : 'Set Category Budget'}
           </h2>
           <button
             onClick={onClose}
-            className="p-1.5 sm:p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+            aria-label="Close"
+            className="icon-btn"
           >
             <X size={19} />
           </button>
@@ -101,17 +103,17 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({
 
         <form onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-4">
           {error && (
-            <div className="p-3 text-sm text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/60 rounded-xl">
+            <div className="p-3 text-sm text-expense-text bg-expense-soft border border-expense-line rounded-xl">
               {error}
             </div>
           )}
 
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
               Category *
             </label>
             {availableCategories.length === 0 && !budgetToEdit ? (
-              <p className="text-sm text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/60 p-3 rounded-xl border border-amber-200 dark:border-amber-900/60">
+              <p className="text-sm text-warn-text bg-warn-soft p-3 rounded-xl border border-warn-line">
                 All existing expense categories already have a budget set!
               </p>
             ) : (
@@ -119,7 +121,7 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({
                 value={categoryId}
                 onChange={(e) => setCategoryId(e.target.value)}
                 disabled={Boolean(budgetToEdit)}
-                className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 text-slate-800 dark:text-white text-sm outline-none transition font-medium"
+                className="w-full min-h-[44px] px-3.5 py-2 bg-surface border border-line-strong rounded-xl text-fg text-sm font-medium outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
               >
                 {budgetToEdit ? (
                   <option value={budgetToEdit.categoryId}>
@@ -127,7 +129,7 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({
                   </option>
                 ) : (
                   availableCategories.map((c) => (
-                    <option key={c.id} value={c.id}>
+                    <option key={c.id} value={c.id} style={optionDot(c.color)}>
                       {c.name}
                     </option>
                   ))
@@ -137,11 +139,11 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-fg-muted mb-1.5">
               Monthly Budget Limit ({settings.currency.symbol}) *
             </label>
             <div className="relative">
-              <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500 font-bold">
+              <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-fg-subtle font-semibold">
                 {settings.currency.symbol}
               </span>
               <input
@@ -153,7 +155,7 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({
                   setMonthlyLimit(e.target.value);
                   setError('');
                 }}
-                className="w-full pl-9 pr-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 text-slate-800 dark:text-white font-semibold text-lg outline-none transition"
+                className="w-full min-h-[44px] pl-9 pr-4 py-2 bg-surface border border-line-strong rounded-xl text-fg text-lg font-semibold outline-none focus:border-accent-vivid focus:ring-2 focus:ring-accent-vivid/25 transition-colors placeholder:text-fg-subtle"
                 required
               />
             </div>
@@ -161,10 +163,10 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({
 
           <div>
             <div className="flex justify-between items-center mb-1.5">
-              <label className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              <label className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
                 Alert Threshold: {alertThreshold}%
               </label>
-              <span className="text-xs text-slate-400 dark:text-slate-500">Notifies when spending reaches this level</span>
+              <span className="text-xs text-fg-subtle">Notifies when spending reaches this level</span>
             </div>
             <input
               type="range"
@@ -173,22 +175,22 @@ export const BudgetModal: React.FC<BudgetModalProps> = ({
               step="5"
               value={alertThreshold}
               onChange={(e) => setAlertThreshold(e.target.value)}
-              className="w-full h-2 bg-slate-200 dark:bg-slate-700 rounded-lg appearance-none cursor-pointer accent-indigo-600"
+              className="w-full h-2 bg-strong rounded-lg appearance-none cursor-pointer accent-accent"
             />
           </div>
 
-          <div className="pt-3 flex items-center justify-end gap-3 border-t border-slate-100 dark:border-slate-800">
+          <div className="pt-3 flex items-center justify-end gap-3 border-t border-line">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2.5 text-sm font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition"
+              className="btn text-fg-muted hover:text-fg hover:bg-muted"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={availableCategories.length === 0 && !budgetToEdit}
-              className="px-6 py-2.5 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 rounded-xl shadow-md shadow-indigo-200 dark:shadow-none hover:shadow-lg transition"
+              className="btn btn-primary"
             >
               {budgetToEdit ? 'Save Budget' : 'Set Budget'}
             </button>

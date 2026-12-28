@@ -2,23 +2,145 @@
 @tailwind components;
 @tailwind utilities;
 
+/*
+ * Design tokens. Each is "R G B", so Tailwind can add opacity.
+ * Text tokens meet WCAG AA (4.5:1) on canvas, surface, muted and their own soft background.
+ */
 @layer base {
+  :root {
+    color-scheme: light;
+    --canvas: 250 248 243;
+    --surface: 255 255 255;
+    --muted: 245 242 234;
+    --strong: 232 228 216;
+    --line: 234 229 217;
+    --line-strong: 200 194 178;
+    --fg: 28 31 29;
+    --fg-muted: 76 81 75;
+    --fg-subtle: 94 98 90;
+    --shadow: 40 36 24;
+    --accent: 20 104 78;
+    --accent-hover: 15 84 63;
+    --accent-text: 17 94 70;
+    --accent-soft: 228 241 233;
+    --accent-line: 184 216 200;
+    --accent-vivid: 44 142 108;
+    --income: 30 116 62;
+    --income-hover: 24 96 51;
+    --income-text: 26 102 54;
+    --income-soft: 226 243 229;
+    --income-line: 184 220 192;
+    --income-vivid: 72 166 104;
+    --expense: 182 66 50;
+    --expense-hover: 154 53 40;
+    --expense-text: 160 54 40;
+    --expense-soft: 253 235 229;
+    --expense-line: 244 207 196;
+    --expense-vivid: 226 114 92;
+    --warn: 138 90 14;
+    --warn-hover: 116 75 10;
+    --warn-text: 116 75 8;
+    --warn-soft: 252 242 217;
+    --warn-line: 239 217 164;
+    --warn-vivid: 208 162 62;
+    --transfer-text: 48 84 108;
+    --transfer-soft: 228 238 244;
+    --hero: 15 76 58;
+    --hero-fg: 250 248 243;
+    --hero-muted: 196 221 208;
+    --hero-line: 34 100 79;
+    --hero-gold: 236 200 116;
+    --tile-mint: 213 236 221;
+    --tile-peach: 253 224 211;
+    --tile-butter: 250 233 188;
+    --tile-sky: 212 230 240;
+    --tile-lilac: 229 221 243;
+  }
+
+  .dark {
+    color-scheme: dark;
+    --canvas: 11 17 14;
+    --surface: 19 27 23;
+    --muted: 27 37 32;
+    --strong: 43 56 49;
+    --line: 36 48 42;
+    --line-strong: 74 92 82;
+    --fg: 241 243 237;
+    --fg-muted: 186 196 187;
+    --fg-subtle: 156 168 158;
+    --shadow: 0 0 0;
+    --accent: 28 118 89;
+    --accent-hover: 34 130 99;
+    --accent-text: 128 212 174;
+    --accent-soft: 22 51 40;
+    --accent-line: 42 86 68;
+    --accent-vivid: 76 180 140;
+    --income: 34 120 66;
+    --income-hover: 40 130 73;
+    --income-text: 142 216 160;
+    --income-soft: 25 54 36;
+    --income-line: 46 86 60;
+    --income-vivid: 98 188 128;
+    --expense: 186 72 56;
+    --expense-hover: 196 82 66;
+    --expense-text: 247 170 153;
+    --expense-soft: 63 33 27;
+    --expense-line: 104 56 46;
+    --expense-vivid: 230 126 104;
+    --warn: 146 97 20;
+    --warn-hover: 154 104 24;
+    --warn-text: 238 202 124;
+    --warn-soft: 56 45 21;
+    --warn-line: 94 76 36;
+    --warn-vivid: 218 176 86;
+    --transfer-text: 164 202 224;
+    --transfer-soft: 27 47 58;
+    --hero: 17 78 60;
+    --hero-fg: 250 248 243;
+    --hero-muted: 196 221 208;
+    --hero-line: 36 102 81;
+    --hero-gold: 236 200 116;
+    --tile-mint: 24 58 44;
+    --tile-peach: 72 41 32;
+    --tile-butter: 66 53 24;
+    --tile-sky: 28 53 67;
+    --tile-lilac: 52 44 72;
+  }
+
   html {
     -webkit-tap-highlight-color: transparent;
     -webkit-text-size-adjust: 100%;
     touch-action: manipulation;
+    /* Keeps a focused control clear of the sticky header and the bottom navigation */
+    scroll-padding: 5rem 0 7rem;
   }
 
   body {
+    @apply bg-canvas text-fg font-sans;
     overscroll-behavior-y: none;
     -webkit-font-smoothing: antialiased;
-    background-color: #f8fafc;
-    color: #0f172a;
+    /* Digits of equal width everywhere, so amounts line up in lists, tables and chart axes */
+    font-variant-numeric: tabular-nums;
+  }
+
+  button, input, select, textarea {
+    font-variant-numeric: inherit;
   }
 
   ::selection {
-    background-color: #e0e7ff;
-    color: #4338ca;
+    background-color: rgb(var(--accent-line));
+    color: rgb(var(--fg));
+  }
+
+  /* Overrides outline-none on fields, so keyboard focus is always visible */
+  :focus-visible {
+    outline: 2px solid rgb(var(--accent-vivid)) !important;
+    outline-offset: 2px;
+  }
+
+  /* The usual ring is hard to see on deep emerald */
+  .on-hero:focus-visible, .on-hero :focus-visible {
+    outline-color: rgb(var(--hero-gold)) !important;
   }
 
   /* Prevent iOS Safari from zooming into form fields on focus */
@@ -29,60 +151,230 @@
   }
 }
 
+@layer components {
+  .card {
+    @apply bg-surface border border-line/70 rounded-3xl shadow-card;
+  }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 min-h-[42px] px-5 rounded-full text-sm font-semibold whitespace-nowrap transition-colors disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+  .btn-primary {
+    @apply bg-accent text-white hover:bg-accent-hover;
+  }
+  .btn-secondary {
+    @apply bg-surface text-fg border border-line-strong hover:bg-muted;
+  }
+
+  .icon-btn {
+    @apply inline-flex items-center justify-center flex-shrink-0 w-9 h-9 rounded-full text-fg-subtle hover:text-fg hover:bg-muted transition-colors;
+  }
+
+  /*
+   * Emerald glass, for the menu only. The tint keeps ivory labels above 4.5:1 even over a white card.
+   * Solid when the browser cannot blur or the device asks for less transparency.
+   */
+  .glass {
+    --glass-tint: 0.84;
+    background: rgb(var(--hero));
+    box-shadow:
+      inset 0 1px 0 rgb(var(--hero-fg) / 0.4),
+      inset 0 0 0 1px rgb(var(--hero-fg) / 0.14),
+      inset 0 -8px 12px -10px rgb(var(--hero-fg) / 0.2),
+      0 14px 36px -10px rgb(var(--shadow) / 0.45);
+  }
+  .glass-rail {
+    --glass-tint: 0.9;
+  }
+  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    @media not (prefers-reduced-transparency: reduce) {
+      .glass {
+        background: linear-gradient(rgb(var(--hero-fg) / 0.12), transparent 2rem), rgb(var(--hero) / var(--glass-tint));
+        -webkit-backdrop-filter: blur(16px) saturate(1.6);
+        backdrop-filter: blur(16px) saturate(1.6);
+      }
+    }
+  }
+
+  .pill-select {
+    @apply h-10 w-full min-w-0 rounded-full border border-line-strong bg-surface pl-3.5 pr-2 text-xs font-medium text-fg-muted hover:bg-muted cursor-pointer transition-colors truncate;
+  }
+  .pill-select-active {
+    @apply border-accent-line bg-accent-soft text-accent-text font-semibold hover:bg-accent-soft;
+  }
+
+  @media (pointer: coarse) {
+    .btn { min-height: 44px; }
+    .icon-btn { width: 40px; height: 44px; }
+    .pill-select { height: 44px; }
+  }
+}
+
 @layer utilities {
-  /* Hide scrollbar for Chrome, Safari and Opera */
-  .no-scrollbar::-webkit-scrollbar {
-    display: none;
-  }
-  /* Hide scrollbar for IE, Edge and Firefox */
-  .no-scrollbar {
-    -ms-overflow-style: none;  /* IE and Edge */
-    scrollbar-width: none;  /* Firefox */
-  }
+  .no-scrollbar::-webkit-scrollbar { display: none; }
+  .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
 
-  /* Custom subtle scrollbar */
-  .custom-scrollbar::-webkit-scrollbar {
-    width: 5px;
-    height: 5px;
-  }
-  .custom-scrollbar::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  .custom-scrollbar::-webkit-scrollbar-thumb {
-    background: #cbd5e1;
-    border-radius: 9999px;
-  }
-  .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-    background: #94a3b8;
-  }
+  .custom-scrollbar { scrollbar-width: thin; scrollbar-color: rgb(var(--line-strong)) transparent; }
 
-  /* Safe Area Inset Utilities for iOS & Android with Notches / Home Indicators */
-  .pt-safe {
-    padding-top: env(safe-area-inset-top, 0px);
+  /* Safe areas for notches and home indicators */
+  .pt-safe { padding-top: env(safe-area-inset-top, 0px); }
+  .pb-safe { padding-bottom: env(safe-area-inset-bottom, 0px); }
+  .mb-safe { margin-bottom: env(safe-area-inset-bottom, 0px); }
+  .pl-safe { padding-left: env(safe-area-inset-left, 0px); }
+  .pr-safe { padding-right: env(safe-area-inset-right, 0px); }
+}
+
+/*
+ * Dropdowns. Every <select> gets the same arrow. Browsers with `appearance: base-select` also draw the open list
+ * in the app's style; others, such as older iPhones, keep their own picker.
+ */
+select {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237f8a80' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.75rem center;
+  background-size: 1rem;
+  padding-right: 2.25rem !important;
+}
+
+@supports (appearance: base-select) {
+  select,
+  select::picker(select) {
+    appearance: base-select;
   }
-  .pb-safe {
-    padding-bottom: env(safe-area-inset-bottom, 0px);
+  select {
+    display: block;
+    align-content: center;
+    position: relative;
+    overflow: hidden;
+    white-space: nowrap;
   }
-  .pl-safe {
-    padding-left: env(safe-area-inset-left, 0px);
+  /* iOS zooms into fields under 16px, so it keeps the larger text */
+  @supports not (-webkit-touch-callout: none) {
+    select.pill-select {
+      font-size: 0.75rem !important;
+      padding-left: 0.75rem;
+      padding-right: 1.75rem !important;
+      background-position-x: right 0.625rem;
+    }
   }
-  .pr-safe {
-    padding-right: env(safe-area-inset-right, 0px);
+  /* The arrow has the field's own background, so a long label ends before it */
+  select::picker-icon {
+    content: '';
+    position: absolute;
+    inset-block: 0;
+    right: 0;
+    width: 2rem;
+    background: inherit;
   }
+  select.pill-select::picker-icon {
+    width: 1.75rem;
+  }
+  select::picker(select) {
+    box-sizing: border-box;
+    min-width: max(anchor-size(width), 11rem);
+    max-width: calc(100vw - 2rem);
+    max-height: min(21rem, 55dvh);
+    margin-block: 0.375rem;
+    padding: 0.375rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--line-strong)) transparent;
+    border: 1px solid rgb(var(--line));
+    border-radius: 18px;
+    background: rgb(var(--surface));
+    color: rgb(var(--fg));
+    box-shadow: 0 16px 48px -12px rgb(var(--shadow) / 0.35);
+  }
+  select option {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    min-height: 2.75rem;
+    padding: 0.375rem 0.75rem;
+    border-radius: 12px;
+    font-size: 0.9375rem;
+    font-weight: 500;
+    color: rgb(var(--fg));
+    white-space: normal;
+    cursor: pointer;
+  }
+  select option[style*='--dot']::before {
+    content: '';
+    flex: none;
+    width: 0.75rem;
+    height: 0.75rem;
+    border-radius: 999px;
+    background: var(--dot);
+  }
+  select option:hover,
+  select option:focus-visible {
+    background: rgb(var(--muted));
+  }
+  select option:focus-visible {
+    outline-offset: -2px;
+  }
+  select option:checked {
+    background: rgb(var(--tile-mint));
+    color: rgb(var(--accent-text));
+    font-weight: 600;
+  }
+  select option::checkmark {
+    order: 1;
+    margin-left: auto;
+  }
+  select option:disabled {
+    color: rgb(var(--fg-subtle));
+    cursor: default;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    select::picker(select) {
+      animation: scrimIn 0.12s ease-out;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .animate-stretch-x { animation: stretchX 0.5s ease-out; }
+  .animate-stretch-y { animation: stretchY 0.5s ease-out; }
+}
+@keyframes stretchX {
+  35% { transform: scale(1.35, 0.82); }
+  75% { transform: scale(0.95, 1.04); }
+}
+@keyframes stretchY {
+  35% { transform: scale(0.72, 1.4); }
+  75% { transform: scale(1.03, 0.95); }
 }
 
 @keyframes fadeIn {
-  from {
-    opacity: 0;
-    transform: scale(0.97) translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1) translateY(0);
-  }
+  from { opacity: 0; transform: translateY(4px); }
+}
+@keyframes sheetIn {
+  from { opacity: 0; transform: translateY(24px); }
+}
+@keyframes panelIn {
+  from { opacity: 0; transform: translateX(24px); }
 }
 
-.animate-fade-in {
-  animation: fadeIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+@keyframes scrimIn {
+  from { opacity: 0; }
 }
 
+.animate-fade-in { animation: fadeIn 0.18s ease-out; }
+.animate-scrim { animation: scrimIn 0.18s ease-out; }
+/* Dialogs rise into place. The slide-over does the same on phones, but comes from the side on wider screens. */
+.animate-sheet, .animate-panel { animation: sheetIn 0.22s cubic-bezier(0.16, 1, 0.3, 1); }
+@media (min-width: 640px) {
+  .animate-panel { animation-name: panelIn; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

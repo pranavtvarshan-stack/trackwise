@@ -1,92 +1,60 @@
-# Production Ready Checkpoint: TrackWise Pro v1.1.0
+# Version Checkpoint: TrackWise Pro v2.0.0
 
-**Milestone:** Production-Ready Gold Master  
-**Version:** `1.1.0`  
-**Checkpoint Date:** November 19, 2026  
-**Live Production URL:** [https://trackwise-ruddy.vercel.app/](https://trackwise-ruddy.vercel.app/)  
-**Git Branch:** `main`  
-**Base Commit Hash:** `a729e81`  
+**Milestone:** TrackWise v2 (Multi-Account Upgrade & Stage 1 Hardening)  
+**Version:** `2.0.0`  
+**Checkpoint Date:** December 28, 2026  
+**Live Production URL (still serving `v1.1.0`):** [https://trackwise-ruddy.vercel.app/](https://trackwise-ruddy.vercel.app/)  
+**Git Branch:** `stage-1-hardening`  
+**Git Tag:** `v2.0.0`  
 
 ---
 
 ## 1. Checkpoint Verification Summary
 
-This checkpoint certifies that TrackWise Pro has passed all functional, security, and architectural audits:
+TrackWise Pro `v2.0.0` is committed on the `stage-1-hardening` branch ahead of `main` (`v1.1.0-production`) so existing production users on `main` are not upgraded until backups and live Google account checks are completed.
 
 | Component | Status | Verification Detail |
 | :--- | :--- | :--- |
-| **Authentication Flow** | **VERIFIED** | OAuth 2.0 Direct Redirect with PKCE (S256) & CSRF state verification |
-| **Token Security** | **VERIFIED** | Refresh tokens stored exclusively in `HttpOnly; Secure; SameSite=Lax` cookies |
-| **Silent Refresh** | **VERIFIED** | Ephemeral access tokens renewed silently without hourly user interruption |
-| **Local Storage Engine** | **VERIFIED** | Primary ledger stored in IndexedDB with per-email account isolation |
-| **Storage Persistence** | **VERIFIED** | `navigator.storage.persist()` durability lock active against iOS eviction |
-| **Incremental Sync** | **VERIFIED** | Live row-index reconciliation via Google Sheets API (no stale row caches) |
-| **Split Wallets** | **VERIFIED** | Mathematical balance isolation between UPI, Cash, and Bank accounts |
-| **Offline Resilience** | **VERIFIED** | Service Worker v4 with network-first navigation & static asset caching |
-| **Mobile PWA** | **VERIFIED** | Web App Manifest with full PNG icon suite (`icon-192`, `icon-512`, maskable) |
-| **TypeScript / Build** | **VERIFIED** | Zero compile errors on Vite 6 / TypeScript 5.6 (`tsc --noEmit` clean) |
+| **Multi-Account & Transfers** | **TESTED** | Arbitrary Bank, Cash, Credit Card, and Wallet accounts with opening balances, non-P&L transfers, and automatic migration from UPI/Cash |
+| **9-Tab Sheets Sync Engine** | **TESTED** | Syncs Transactions, Budgets, Recurring Bills, Accounts, Categories, PaymentMethods, and Receipts plus read-only views; row/range protection against manual edits |
+| **CSV Import Pipeline** | **TESTED** | Per-row income/expense detection, unclear-date warnings, and duplicate skipping |
+| **Payment Method & Account Rules** | **TESTED** | Payment methods constrain selectable accounts; bulk Move Transactions dialog; wipe-data resets account balances to 0 |
+| **Crash Recovery & Backups** | **TESTED** | Crash screen exports JSON backup (schema `2.0`) and clears IndexedDB, `localStorage`, and caches |
+| **Offline PWA & Icon Bundle** | **TESTED** | Service Worker `trackwise-v5` caches full app shell for offline launch; explicit icon registry reduces `vendor-icons` to ~34 kB |
+| **Legal Pages & Disconnect** | **TESTED** | `/privacy`, `/terms`, and one-step "Disconnect Google & Clear Local Data" flow |
+| **Unit Tests & Build** | **PASSED** | `npm test` (5 test files, 106 tests via Vitest + `fake-indexeddb`) and `npm run build` (`tsc && vite build`) |
 
 ---
 
-## 2. Architecture Specifications at this Checkpoint
+## 2. Pre-Deployment Checklist (Before Merging to `main`)
 
-### 2.1 Security & OAuth 2.0 PKCE
-* **Direct Redirect Initiation**:
-  * Redirects browser top-level to `https://accounts.google.com/o/oauth2/v2/auth`.
-  * Generates random CSRF `state` and 32-byte PKCE `code_verifier` with SHA-256 base64url `code_challenge`.
-  * Preserves PKCE session in `localStorage` (`trackwise_oauth_pkce`) with a 10-minute TTL to survive mobile browser-to-PWA app switching.
-  * Requests strictly minimal scopes: `openid email profile https://www.googleapis.com/auth/drive.file`.
-* **StrictMode-Safe Single-Use Code Exchange**:
-  * Immediately scrubs `?code=...&state=...` from the browser address bar via `window.history.replaceState` before React renders.
-  * Module-level `redeemedCodeSet` (`Set<string>`) guarantees React 18 `<StrictMode>` double-mounting will never trigger duplicate token exchanges.
-* **Serverless Backend Handlers**:
-  * `/api/auth/exchange`: Validates authorization code with Google token endpoint, sets HttpOnly cookie for refresh token, and returns short-lived access token.
-  * `/api/auth/refresh`: Silently rotates/refreshes access tokens via HttpOnly cookie. Returns `200 { authenticated: false }` when no cookie exists to prevent console noise.
-  * `/api/auth/logout`: Revokes token on Google servers and clears the HttpOnly cookie.
+Per [PROJECT_DOCS.md](PROJECT_DOCS.md) Section 8.3–8.4, complete these before merging `stage-1-hardening` into `main` (which triggers Vercel production deployment):
 
-### 2.2 IndexedDB Persistence ([src/utils/idbStorage.ts](file:///c:/Users/kitch/OneDrive/Documents/Expense%20Tracker/src/utils/idbStorage.ts))
-* Object store tables: `transactions`, `categories`, `paymentMethods`, `budgets`, `recurring`.
-* Isolation keys: Namespaced per logged-in user email (`trackwise_user_<email>`), falling back to `trackwise_user_guest` in offline mode.
-* Automatic one-time migration of legacy `localStorage` keys into IndexedDB on initialization.
-* `localStorage` is restricted to lightweight UI preferences (`trackwise_theme`, `trackwise_settings_v1`).
-
-### 2.3 Live-Index Incremental Cloud Sync
-* Cross-tab mutex managed by **Web Locks API** (`navigator.locks.request('trackwise_sheets_sync')`) with sequential promise chain fallback.
-* Remote rows pulled via `values:batchGet` to construct an on-the-fly `Map<id, actualSheetRowNumber>`.
-* Deterministic conflict resolution: monotonic `rev` precedence + ISO `updatedAt` tie-breaker.
-* Soft-deleted records (tombstones) automatically pruned from local and remote stores after 30 days.
-* Atomic writing: `values:batchUpdate` for modified rows, `values:append` for new rows, no-op when remote data is identical.
+- [ ] Export a JSON backup and copy the live Google Sheet (older versions cannot open the upgraded database).
+- [ ] Test sign-in, 9-tab sync, receipt Drive upload, and one-step disconnect against a real Google account (current tests used a simulated Google API and Edge testing).
+- [ ] Verify offline launch, SW update, bulk move, and crash recovery on a physical phone.
+- [ ] Confirm `VITE_SUPPORT_EMAIL` / support address works and review Privacy Policy & Terms.
+- [ ] Require the GitHub Actions CI check before merging to `main`.
 
 ---
 
-## 3. Environment Variables Reference
-
-The following environment variables are required for deployment:
-
-| Variable | Environment | Required In | Description |
-| :--- | :--- | :--- | :--- |
-| `VITE_GOOGLE_CLIENT_ID` | Client & Server | `.env` & Vercel Dashboard | Google Cloud OAuth 2.0 Web Client ID |
-| `GOOGLE_CLIENT_SECRET` | Server-Only | `.env` & Vercel Dashboard | Google Cloud OAuth 2.0 Client Secret (Never exposed to client) |
-
----
-
-## 4. Rollback & Recovery Guide
-
-If you ever need to restore TrackWise Pro to this exact certified state:
+## 3. Rollback & Branch Navigation
 
 ```bash
-# Fetch all tags and commits
+# Fetch all branches and tags
 git fetch --all
 
-# Checkout to this checkpoint tag or commit
-git checkout v1.1.0-production
+# Inspect or work on TrackWise v2
+git checkout v2.0.0
 # or
-git checkout a729e81
+git checkout stage-1-hardening
 
-# Clean install dependencies
+# Roll back to previous live production release (v1.1.0)
+git checkout v1.1.0-production
+
+# Install & verify
 npm ci
-
-# Verify build
+npm test
 npm run build
 ```
 

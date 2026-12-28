@@ -1,43 +1,35 @@
-import React, { createContext, useContext, useState, useEffect, useMemo, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { 
+  Account,
   Transaction, 
   Category, 
   Budget, 
   RecurringTransaction, 
   UserSettings, 
   FilterState,
-  TransactionType,
-  PaymentMethod,
-  PaymentMethodItem
+  PaymentMethodItem,
+  SyncDataset,
+  SyncMeta
 } from '../types';
-import { 
-  getStoredTransactions, 
-  getStoredCategories, 
-  getStoredPaymentMethods,
-  getStoredBudgets, 
-  getStoredRecurring, 
-  getStoredSettings, 
-  saveSettings,
-  resetAllDataToDefault,
-  clearAllData,
-  exportDataAsJSON,
-  exportFullReportAsCSV,
-  exportTransactionsAsCSV
-} from '../utils/storage';
+import { getStoredSettings, saveSettings } from '../utils/storage';
+import { DB_BLOCKED_EVENT, GUEST_NAMESPACE, loadUserDataset, saveCollection } from '../utils/idbStorage';
+import { createBackup, downloadJson, restoreBackup } from '../utils/backup';
 import {
-  loadTransactions,
-  saveTransactionsIDB,
-  loadBudgets,
-  saveBudgetsIDB,
-  loadRecurring,
-  saveRecurringIDB,
-  loadCategories,
-  saveCategoriesIDB,
-  loadPaymentMethods,
-  savePaymentMethodsIDB,
-  migrateFromLocalStorageIfPresent,
-  initializeEmptyUserDataset,
-} from '../utils/idbStorage';
+  computeAccountBalances,
+  computeTotals,
+  deleteAccountAndReassign,
+  filterByAccount,
+  getDefaultAccount,
+  isUsableAccount,
+  moveTransactions,
+  resetOpeningBalances,
+  resolveOrphanAccounts,
+  setDefaultAccount as withDefaultAccount,
+  sortAccounts,
+  sumBalances
+} from '../utils/accounts';
+import { DEFAULT_CATEGORIES, DEFAULT_PAYMENT_METHODS } from '../constants/defaults';
+import { mergeEntityCollections, mergeTransactions, receiptRevOf } from '../services/sheets/merge';
 import { useGoogleAuth } from './GoogleAuthContext';
 import { 
   startOfMonth, 
@@ -63,15 +55,20 @@ interface ExpenseContextType {
   paymentMethods: PaymentMethodItem[];
   budgets: Budget[];
   recurring: RecurringTransaction[];
+  accounts: Account[]; // includes archived accounts
   settings: UserSettings;
   filters: FilterState;
 
-  // Full State (includes soft-deleted tombstones — for multi-device sync engine)
-  allTransactions: Transaction[];
-  allBudgets: Budget[];
-  allRecurring: RecurringTransaction[];
+  // Full state (includes soft-deleted tombstones — for the sync engine)
+  dataset: SyncDataset;
+  applySyncResult: (merged: SyncDataset, namespace: string) => void;
+  /** False until the current user's data has loaded. Never sync or save before then. */
+  isDataReady: boolean;
+  storageError: string | null;
 
   // Filtered Data & Stats
+  /** Matches every filter except the account, so accounts can be compared side by side. */
+  periodTransactions: Transaction[];
   filteredTransactions: Transaction[];
   totalIncome: number;
   totalExpenses: number;
@@ -79,19 +76,27 @@ interface ExpenseContextType {
   savingsRate: number;
   topSpendingCategory: { category: Category | null; amount: number };
 
-  // Live Split Balances (UPI vs Liquid Cash)
-  upiBalance: number;
-  cashBalance: number;
-  filteredUpiBalance: number;
-  filteredCashBalance: number;
-  
+  // Accounts
+  defaultAccount: Account | undefined;
+  accountBalances: Map<string, number>; // all-time balance per account
+  totalBalance: number;
+  /** Every transaction in the account selected in the filter, for any period. */
+  accountTransactions: Transaction[];
+
   // Actions - Transactions
   addTransaction: (data: Omit<Transaction, 'id' | 'createdAt'>) => void;
+  addTransactions: (items: Omit<Transaction, 'id' | 'createdAt'>[]) => void;
   updateTransaction: (id: string, data: Partial<Transaction>) => void;
   deleteTransaction: (id: string) => void;
-  setAllTransactions: (txs: Transaction[]) => void;
-  setAllBudgets: (bds: Budget[]) => void;
-  setAllRecurring: (recs: RecurringTransaction[]) => void;
+  /** Moves income and expenses to another account. Transfers are skipped. */
+  moveToAccount: (ids: ReadonlySet<string>, accountId: string) => void;
+
+  // Actions - Accounts
+  addAccount: (data: Pick<Account, 'name' | 'type' | 'openingBalance' | 'isDefault'>) => void;
+  updateAccount: (id: string, data: Partial<Pick<Account, 'name' | 'type' | 'openingBalance' | 'isArchived'>>) => void;
+  setDefaultAccount: (id: string) => void;
+  /** Deletes an account after moving everything in it to another one. */
+  deleteAccount: (id: string, reassignToId: string) => void;
 
   // Actions - Categories
   addCategory: (category: Omit<Category, 'id'>) => void;
@@ -122,7 +127,6 @@ interface ExpenseContextType {
   resetFilters: () => void;
   
   // Data Management
-  resetData: () => void;
   clearData: () => void;
   exportJSON: () => void;
   exportCSV: () => void;
@@ -136,28 +140,105 @@ interface ExpenseContextType {
 const defaultFilters: FilterState = {
   dateRange: 'this_month',
   categoryId: 'all',
+  accountId: 'all',
   paymentMethod: 'all',
   type: 'all',
   searchQuery: '',
   sortBy: 'date_desc',
 };
 
+const PERSIST_ERROR = 'Your latest changes could not be saved on this device. Free up some storage, then export a backup.';
+
+const generateId = (): string =>
+  typeof crypto !== 'undefined' && crypto.randomUUID
+    ? crypto.randomUUID()
+    : `${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+
+/** Applies changes to one record and marks it as the newest version. */
+function revise<T extends SyncMeta & { id: string }>(items: T[], id: string, changes: Partial<T>): T[] {
+  return items.map((item) =>
+    item.id === id
+      ? {
+          ...item,
+          ...changes,
+          rev: (item.rev || 1) + 1,
+          updatedAt: new Date().toISOString(),
+          syncStatus: 'pending' as const,
+        }
+      : item
+  );
+}
+
+const newMeta = () => ({
+  rev: 1,
+  updatedAt: new Date().toISOString(),
+  isDeleted: false,
+  syncStatus: 'pending' as const,
+});
+
+/** Saves a collection to IndexedDB whenever it changes. A null namespace means "not safe to save yet". */
+function usePersistedCollection<K extends keyof SyncDataset>(
+  name: K,
+  items: SyncDataset[K],
+  namespace: string | null,
+  onError: () => void
+) {
+  useEffect(() => {
+    if (namespace === null) return;
+    saveCollection(name, items, namespace).catch((err) => {
+      console.error(`[TrackWise] Could not save ${name}:`, err);
+      onError();
+    });
+  }, [name, items, namespace, onError]);
+}
+
 const ExpenseContext = createContext<ExpenseContextType | undefined>(undefined);
 
 export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [rawTransactions, setRawTransactions] = useState<Transaction[]>(getStoredTransactions);
-  const [categories, setCategories] = useState<Category[]>(getStoredCategories);
-  const [paymentMethods, setPaymentMethods] = useState<PaymentMethodItem[]>(getStoredPaymentMethods);
-  const [rawBudgets, setRawBudgets] = useState<Budget[]>(getStoredBudgets);
-  const [rawRecurring, setRawRecurring] = useState<RecurringTransaction[]>(getStoredRecurring);
+  const [rawTransactions, setRawTransactions] = useState<Transaction[]>([]);
+  const [rawCategories, setRawCategories] = useState<Category[]>(DEFAULT_CATEGORIES);
+  const [rawPaymentMethods, setRawPaymentMethods] = useState<PaymentMethodItem[]>(DEFAULT_PAYMENT_METHODS);
+  const [rawBudgets, setRawBudgets] = useState<Budget[]>([]);
+  const [rawRecurring, setRawRecurring] = useState<RecurringTransaction[]>([]);
+  const [rawAccounts, setRawAccounts] = useState<Account[]>([]);
   const [settings, setSettings] = useState<UserSettings>(getStoredSettings);
   const [filters, setFilters] = useState<FilterState>(defaultFilters);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
 
+  const dataset = useMemo<SyncDataset>(
+    () => ({
+      transactions: rawTransactions,
+      budgets: rawBudgets,
+      recurring: rawRecurring,
+      accounts: rawAccounts,
+      categories: rawCategories,
+      paymentMethods: rawPaymentMethods,
+    }),
+    [rawTransactions, rawBudgets, rawRecurring, rawAccounts, rawCategories, rawPaymentMethods]
+  );
+
+  const setDataset = (data: SyncDataset) => {
+    setRawTransactions(data.transactions);
+    setRawBudgets(data.budgets);
+    setRawRecurring(data.recurring);
+    setRawAccounts(data.accounts);
+    setRawCategories(data.categories);
+    setRawPaymentMethods(data.paymentMethods);
+  };
+
   // Active-only views (soft-deleted tombstones are strictly hidden from all UI views, charts, budgets & balance calculations)
-  const transactions = useMemo(() => rawTransactions.filter(tx => !tx.isDeleted), [rawTransactions]);
+  const accounts = useMemo(() => sortAccounts(rawAccounts.filter(a => !a.isDeleted)), [rawAccounts]);
+  const transactions = useMemo(
+    () => resolveOrphanAccounts(rawTransactions.filter(tx => !tx.isDeleted), rawAccounts),
+    [rawTransactions, rawAccounts]
+  );
   const budgets = useMemo(() => rawBudgets.filter(b => !b.isDeleted), [rawBudgets]);
-  const recurring = useMemo(() => rawRecurring.filter(r => !r.isDeleted), [rawRecurring]);
+  const recurring = useMemo(
+    () => resolveOrphanAccounts(rawRecurring.filter(r => !r.isDeleted), rawAccounts),
+    [rawRecurring, rawAccounts]
+  );
+  const categories = useMemo(() => rawCategories.filter(c => !c.isDeleted), [rawCategories]);
+  const paymentMethods = useMemo(() => rawPaymentMethods.filter(p => !p.isDeleted), [rawPaymentMethods]);
   const [isDark, setIsDark] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     const stored = getStoredSettings();
@@ -211,107 +292,93 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
   };
 
-  const { user } = useGoogleAuth();
-  const currentNamespace = user?.email || 'guest';
-  const [isIDBReady, setIsIDBReady] = useState(false);
+  const { user, isOfflineMode } = useGoogleAuth();
+  // On the login screen nobody has chosen whose data to open, so nothing is loaded or created.
+  const hasSession = Boolean(user) || isOfflineMode;
+  const currentNamespace = user?.email || GUEST_NAMESPACE;
   const activeNamespaceRef = useRef(currentNamespace);
   activeNamespaceRef.current = currentNamespace;
 
+  // Whose data is in state right now. It lags behind currentNamespace while a different
+  // user's data loads, and nothing may be saved or synced until the two match again.
+  const [loadedNamespace, setLoadedNamespace] = useState<string | null>(null);
+  const isDataReady = hasSession && loadedNamespace === currentNamespace;
+  const [storageError, setStorageError] = useState<string | null>(null);
+
   // Asynchronously load and isolate data per user email / guest in IndexedDB
   useEffect(() => {
+    if (!hasSession) return;
     let isCurrent = true;
-    setIsIDBReady(false);
+    const onBlocked = () =>
+      setStorageError('TrackWise is open in another tab with an older version. Close the other tabs to continue.');
+    window.addEventListener(DB_BLOCKED_EVENT, onBlocked);
 
-    const initUserData = async () => {
-      try {
-        // Step 1: Migrate any legacy localStorage records seamlessly
-        await migrateFromLocalStorageIfPresent(currentNamespace);
-
-        // Step 2: Load primary collections from IndexedDB
-        const [loadedTx, loadedBudgets, loadedRec, loadedCats, loadedPM] = await Promise.all([
-          loadTransactions(currentNamespace),
-          loadBudgets(currentNamespace),
-          loadRecurring(currentNamespace),
-          loadCategories(currentNamespace),
-          loadPaymentMethods(currentNamespace),
-        ]);
-
+    loadUserDataset(currentNamespace)
+      .then((data) => {
         if (!isCurrent) return;
-
-        // If dataset is completely empty and uninitialized for this namespace
-        if (loadedTx.length === 0 && loadedBudgets.length === 0 && loadedRec.length === 0) {
-          const initKey = `trackwise_init_${currentNamespace}`;
-          if (!localStorage.getItem(initKey)) {
-            localStorage.setItem(initKey, 'true');
-            const seeded = await initializeEmptyUserDataset(currentNamespace);
-            if (!isCurrent) return;
-            setRawTransactions(seeded.transactions);
-            setRawBudgets(seeded.budgets);
-            setRawRecurring(seeded.recurring);
-            setCategories(seeded.categories);
-            setPaymentMethods(seeded.paymentMethods);
-            setIsIDBReady(true);
-            return;
-          }
-        }
-
-        setRawTransactions(loadedTx);
-        setRawBudgets(loadedBudgets);
-        setRawRecurring(loadedRec);
-        setCategories(loadedCats);
-        setPaymentMethods(loadedPM);
-        setIsIDBReady(true);
-      } catch (err) {
+        setDataset(data);
+        setFilters(prev => ({ ...prev, accountId: 'all' }));
+        setLoadedNamespace(currentNamespace);
+        setStorageError(null);
+      })
+      .catch((err) => {
+        // Stay "not ready", so empty state can never overwrite data that failed to load.
         console.error('[TrackWise] Error loading IndexedDB for namespace:', currentNamespace, err);
-        setIsIDBReady(true);
-      }
-    };
-
-    initUserData();
+        if (isCurrent) {
+          setStorageError('Your saved data could not be opened, so changes will not be saved. Reload the page to try again.');
+        }
+      });
 
     return () => {
       isCurrent = false;
+      window.removeEventListener(DB_BLOCKED_EVENT, onBlocked);
     };
-  }, [currentNamespace]);
+  }, [currentNamespace, hasSession]);
 
   // Asynchronously persist changes to IndexedDB isolated by user namespace
-  useEffect(() => {
-    if (isIDBReady) {
-      saveTransactionsIDB(rawTransactions, currentNamespace);
-    }
-  }, [rawTransactions, currentNamespace, isIDBReady]);
+  const reportSaveError = useCallback(() => setStorageError(PERSIST_ERROR), []);
+  const saveNamespace = isDataReady ? currentNamespace : null;
+  usePersistedCollection('transactions', rawTransactions, saveNamespace, reportSaveError);
+  usePersistedCollection('budgets', rawBudgets, saveNamespace, reportSaveError);
+  usePersistedCollection('recurring', rawRecurring, saveNamespace, reportSaveError);
+  usePersistedCollection('accounts', rawAccounts, saveNamespace, reportSaveError);
+  usePersistedCollection('categories', rawCategories, saveNamespace, reportSaveError);
+  usePersistedCollection('paymentMethods', rawPaymentMethods, saveNamespace, reportSaveError);
 
-  useEffect(() => {
-    if (isIDBReady) {
-      saveCategoriesIDB(categories, currentNamespace);
-    }
-  }, [categories, currentNamespace, isIDBReady]);
-
-  useEffect(() => {
-    if (isIDBReady) {
-      savePaymentMethodsIDB(paymentMethods, currentNamespace);
-    }
-  }, [paymentMethods, currentNamespace, isIDBReady]);
-
-  useEffect(() => {
-    if (isIDBReady) {
-      saveBudgetsIDB(rawBudgets, currentNamespace);
-    }
-  }, [rawBudgets, currentNamespace, isIDBReady]);
-
-  useEffect(() => {
-    if (isIDBReady) {
-      saveRecurringIDB(rawRecurring, currentNamespace);
-    }
-  }, [rawRecurring, currentNamespace, isIDBReady]);
+  // Merge rather than replace: the user may have made changes while the sync was running.
+  const applySyncResult = useCallback((merged: SyncDataset, namespace: string) => {
+    if (activeNamespaceRef.current !== namespace) return;
+    const now = Date.now();
+    setRawTransactions(prev => mergeTransactions(prev, merged.transactions, now));
+    setRawBudgets(prev => mergeEntityCollections(prev, merged.budgets, now));
+    setRawRecurring(prev => mergeEntityCollections(prev, merged.recurring, now));
+    setRawAccounts(prev => mergeEntityCollections(prev, merged.accounts, now, true));
+    setRawCategories(prev => mergeEntityCollections(prev, merged.categories, now, true));
+    setRawPaymentMethods(prev => mergeEntityCollections(prev, merged.paymentMethods, now, true));
+  }, []);
 
   // Keep localStorage strictly for lightweight UI flags and user settings
   useEffect(() => {
     saveSettings(settings);
   }, [settings]);
 
+  const defaultAccount = useMemo(() => getDefaultAccount(accounts), [accounts]);
+  const accountBalances = useMemo(() => computeAccountBalances(accounts, transactions), [accounts, transactions]);
+  const totalBalance = useMemo(() => sumBalances(accountBalances), [accountBalances]);
+  const accountTransactions = useMemo(
+    () => filterByAccount(transactions, filters.accountId),
+    [transactions, filters.accountId]
+  );
+
+  // The selected account can disappear when it is deleted here or on another device
+  useEffect(() => {
+    if (filters.accountId !== 'all' && !accounts.some(a => a.id === filters.accountId)) {
+      setFilters(prev => ({ ...prev, accountId: 'all' }));
+    }
+  }, [accounts, filters.accountId]);
+
   // Filtered transactions computation
-  const filteredTransactions = useMemo(() => {
+  const periodTransactions = useMemo(() => {
     const now = new Date();
     let startDate: Date | null = null;
     let endDate: Date | null = null;
@@ -377,13 +444,9 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
           return false;
         }
 
-        // Payment method filter (supports 'all', 'UPI', 'Cash' and legacy IDs)
-        if (filters.paymentMethod !== 'all') {
-          const txPm = normalizePaymentMethod(tx.paymentMethod);
-          const filterPm = normalizePaymentMethod(filters.paymentMethod);
-          if (txPm !== filterPm && tx.paymentMethod !== filters.paymentMethod) {
-            return false;
-          }
+        // Payment method filter (transfers have no payment method)
+        if (filters.paymentMethod !== 'all' && (tx.type === 'transfer' || tx.paymentMethod !== filters.paymentMethod)) {
+          return false;
         }
 
         // Search query filter (matches title, notes, or tags)
@@ -416,61 +479,17 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
   }, [transactions, filters]);
 
+  const filteredTransactions = useMemo(
+    () => filterByAccount(periodTransactions, filters.accountId),
+    [periodTransactions, filters.accountId]
+  );
+
   // Key Summary Stats based on filtered transactions
-  const totalIncome = useMemo(() => {
-    return filteredTransactions
-      .filter(tx => tx.type === 'income')
-      .reduce((sum, tx) => sum + tx.amount, 0);
-  }, [filteredTransactions]);
-
-  const totalExpenses = useMemo(() => {
-    return filteredTransactions
-      .filter(tx => tx.type === 'expense')
-      .reduce((sum, tx) => sum + tx.amount, 0);
-  }, [filteredTransactions]);
-
-  const netSavings = totalIncome - totalExpenses;
+  const { income: totalIncome, expense: totalExpenses, net: netSavings } = useMemo(
+    () => computeTotals(filteredTransactions),
+    [filteredTransactions]
+  );
   const savingsRate = totalIncome > 0 ? Math.max(0, (netSavings / totalIncome) * 100) : 0;
-
-  // Live Split Wallet Balances (All-time cumulative ledger)
-  const upiBalance = useMemo(() => {
-    return transactions.reduce((acc, tx) => {
-      if (tx.isDeleted) return acc;
-      if (normalizePaymentMethod(tx.paymentMethod) === 'UPI') {
-        return tx.type === 'income' ? acc + tx.amount : acc - tx.amount;
-      }
-      return acc;
-    }, 0);
-  }, [transactions]);
-
-  const cashBalance = useMemo(() => {
-    return transactions.reduce((acc, tx) => {
-      if (tx.isDeleted) return acc;
-      if (normalizePaymentMethod(tx.paymentMethod) === 'Cash') {
-        return tx.type === 'income' ? acc + tx.amount : acc - tx.amount;
-      }
-      return acc;
-    }, 0);
-  }, [transactions]);
-
-  // Period Split Balances (Based on filtered period)
-  const filteredUpiBalance = useMemo(() => {
-    return filteredTransactions.reduce((acc, tx) => {
-      if (normalizePaymentMethod(tx.paymentMethod) === 'UPI') {
-        return tx.type === 'income' ? acc + tx.amount : acc - tx.amount;
-      }
-      return acc;
-    }, 0);
-  }, [filteredTransactions]);
-
-  const filteredCashBalance = useMemo(() => {
-    return filteredTransactions.reduce((acc, tx) => {
-      if (normalizePaymentMethod(tx.paymentMethod) === 'Cash') {
-        return tx.type === 'income' ? acc + tx.amount : acc - tx.amount;
-      }
-      return acc;
-    }, 0);
-  }, [filteredTransactions]);
 
   const topSpendingCategory = useMemo(() => {
     const expensesByCategory: Record<string, number> = {};
@@ -493,168 +512,135 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return { category, amount: maxAmount };
   }, [filteredTransactions, categories]);
 
-  // Helper for generating standard UUIDs
-  const generateUUID = () => {
-    if (typeof crypto !== 'undefined' && crypto.randomUUID) {
-      return crypto.randomUUID();
-    }
-    return `tx_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-  };
-
   // Transaction Actions (with monotonic rev & soft-delete tombstones)
-  const addTransaction = (data: Omit<Transaction, 'id' | 'createdAt'>) => {
-    const now = new Date().toISOString();
-    const newTx: Transaction = {
+  const createTransaction = (data: Omit<Transaction, 'id' | 'createdAt'>): Transaction => {
+    const meta = newMeta();
+    return {
       ...data,
       paymentMethod: normalizePaymentMethod(data.paymentMethod),
-      id: generateUUID(),
-      createdAt: now,
-      updatedAt: now,
-      isDeleted: false,
-      rev: 1,
-      syncStatus: 'pending',
+      receiptRev: data.receiptUrl ? 1 : undefined,
+      id: generateId(),
+      createdAt: meta.updatedAt,
+      ...meta,
     };
-    setRawTransactions(prev => [newTx, ...prev]);
   };
+
+  const addTransactions = (items: Omit<Transaction, 'id' | 'createdAt'>[]) => {
+    const created = items.map(createTransaction);
+    setRawTransactions(prev => [...created, ...prev]);
+  };
+
+  const addTransaction = (data: Omit<Transaction, 'id' | 'createdAt'>) => addTransactions([data]);
 
   const updateTransaction = (id: string, data: Partial<Transaction>) => {
-    const now = new Date().toISOString();
-    setRawTransactions(prev => prev.map(tx => (tx.id === id ? {
-      ...tx,
-      ...data,
-      paymentMethod: data.paymentMethod ? normalizePaymentMethod(data.paymentMethod) : tx.paymentMethod,
-      rev: (tx.rev || 1) + 1,
-      updatedAt: now,
-      syncStatus: 'pending',
-    } : tx)));
+    setRawTransactions(prev => {
+      const current = prev.find(tx => tx.id === id);
+      if (!current) return prev;
+      const changes = { ...data };
+      if (data.paymentMethod) changes.paymentMethod = normalizePaymentMethod(data.paymentMethod);
+      if ('receiptUrl' in data && data.receiptUrl !== current.receiptUrl) {
+        changes.receiptRev = receiptRevOf(current) + 1;
+        changes.receiptDeleted = data.receiptUrl ? undefined : true;
+        changes.receiptDriveId = undefined;
+      }
+      return revise(prev, id, changes);
+    });
   };
 
-  const deleteTransaction = (id: string) => {
-    const now = new Date().toISOString();
-    setRawTransactions(prev => prev.map(tx => (tx.id === id ? {
-      ...tx,
-      isDeleted: true,
-      rev: (tx.rev || 1) + 1,
-      updatedAt: now,
-      syncStatus: 'pending',
-    } : tx)));
+  const deleteTransaction = (id: string) => setRawTransactions(prev => revise(prev, id, { isDeleted: true }));
+
+  const moveToAccount = (ids: ReadonlySet<string>, accountId: string) => {
+    const target = accounts.find(a => a.id === accountId);
+    if (target) setRawTransactions(prev => moveTransactions(prev, ids, target, new Date().toISOString()));
+  };
+
+  // Account Actions
+  const addAccount = (data: Pick<Account, 'name' | 'type' | 'openingBalance' | 'isDefault'>) => {
+    const meta = newMeta();
+    const account: Account = { ...data, isDefault: false, id: `acc_${generateId()}`, createdAt: meta.updatedAt, ...meta };
+    setRawAccounts(prev => {
+      const next = [...prev, account];
+      return data.isDefault ? withDefaultAccount(next, account.id, meta.updatedAt) : next;
+    });
+  };
+
+  const updateAccount = (
+    id: string,
+    data: Partial<Pick<Account, 'name' | 'type' | 'openingBalance' | 'isArchived'>>
+  ) => {
+    // The default account receives new transactions, so it cannot be hidden.
+    if (data.isArchived && defaultAccount?.id === id) return;
+    setRawAccounts(prev => revise<Account>(prev, id, data));
+  };
+
+  const setDefaultAccount = (id: string) => {
+    if (!accounts.some(a => a.id === id && isUsableAccount(a))) return;
+    setRawAccounts(prev => withDefaultAccount(prev, id, new Date().toISOString()));
+  };
+
+  const deleteAccount = (id: string, reassignToId: string) => {
+    const next = deleteAccountAndReassign(dataset, id, reassignToId, new Date().toISOString());
+    setRawAccounts(next.accounts);
+    setRawTransactions(next.transactions);
+    setRawRecurring(next.recurring);
   };
 
   // Category Actions
   const addCategory = (data: Omit<Category, 'id'>) => {
-    const newCat: Category = {
-      ...data,
-      id: `cat_${Date.now()}`,
-    };
-    setCategories(prev => [...prev, newCat]);
+    setRawCategories(prev => [...prev, { ...data, id: `cat_${generateId()}`, ...newMeta() }]);
   };
 
-  const updateCategory = (id: string, data: Partial<Category>) => {
-    setCategories(prev => prev.map(c => (c.id === id ? { ...c, ...data } : c)));
-  };
+  const updateCategory = (id: string, data: Partial<Category>) => setRawCategories(prev => revise(prev, id, data));
 
   const deleteCategory = (id: string): boolean => {
     if (categories.length <= 1) {
       return false; // prevent deleting the last remaining category
     }
-    setCategories(prev => prev.filter(c => c.id !== id));
+    setRawCategories(prev => revise(prev, id, { isDeleted: true }));
     return true;
   };
 
   // Payment Method Actions
   const addPaymentMethod = (data: Omit<PaymentMethodItem, 'id'>) => {
-    const newPm: PaymentMethodItem = {
-      ...data,
-      id: `pm_${Date.now()}`,
-    };
-    setPaymentMethods(prev => [...prev, newPm]);
+    setRawPaymentMethods(prev => [...prev, { ...data, id: `pm_${generateId()}`, ...newMeta() }]);
   };
 
-  const updatePaymentMethod = (id: string, data: Partial<PaymentMethodItem>) => {
-    setPaymentMethods(prev => prev.map(pm => (pm.id === id ? { ...pm, ...data } : pm)));
-  };
+  const updatePaymentMethod = (id: string, data: Partial<PaymentMethodItem>) =>
+    setRawPaymentMethods(prev => revise(prev, id, data));
 
   const deletePaymentMethod = (id: string): boolean => {
     if (paymentMethods.length <= 1) {
       return false; // prevent deleting the last remaining payment method
     }
-    setPaymentMethods(prev => prev.filter(pm => pm.id !== id));
+    setRawPaymentMethods(prev => revise(prev, id, { isDeleted: true }));
     return true;
   };
 
-  // Budget Actions (with monotonic rev & soft-delete tombstones)
+  // Budget Actions
   const addBudget = (data: Omit<Budget, 'id'>) => {
-    const now = new Date().toISOString();
-    const newBudget: Budget = {
-      ...data,
-      id: `budget_${Date.now()}`,
-      rev: 1,
-      updatedAt: now,
-      isDeleted: false,
-      syncStatus: 'pending',
-    };
-    setRawBudgets(prev => [...prev, newBudget]);
+    setRawBudgets(prev => [...prev, { ...data, id: `budget_${generateId()}`, ...newMeta() }]);
   };
 
-  const updateBudget = (id: string, data: Partial<Budget>) => {
-    const now = new Date().toISOString();
-    setRawBudgets(prev => prev.map(b => (b.id === id ? {
-      ...b,
-      ...data,
-      rev: (b.rev || 1) + 1,
-      updatedAt: now,
-      syncStatus: 'pending',
-    } : b)));
-  };
+  const updateBudget = (id: string, data: Partial<Budget>) => setRawBudgets(prev => revise(prev, id, data));
 
-  const deleteBudget = (id: string) => {
-    const now = new Date().toISOString();
-    setRawBudgets(prev => prev.map(b => (b.id === id ? {
-      ...b,
-      isDeleted: true,
-      rev: (b.rev || 1) + 1,
-      updatedAt: now,
-      syncStatus: 'pending',
-    } : b)));
-  };
+  const deleteBudget = (id: string) => setRawBudgets(prev => revise(prev, id, { isDeleted: true }));
 
-  // Recurring Actions (with monotonic rev & soft-delete tombstones)
+  // Recurring Actions
   const addRecurring = (data: Omit<RecurringTransaction, 'id'>) => {
-    const now = new Date().toISOString();
-    const newRec: RecurringTransaction = {
-      ...data,
-      paymentMethod: normalizePaymentMethod(data.paymentMethod),
-      id: `rec_${Date.now()}`,
-      rev: 1,
-      updatedAt: now,
-      isDeleted: false,
-      syncStatus: 'pending',
-    };
-    setRawRecurring(prev => [...prev, newRec]);
+    setRawRecurring(prev => [
+      ...prev,
+      { ...data, paymentMethod: normalizePaymentMethod(data.paymentMethod), id: `rec_${generateId()}`, ...newMeta() },
+    ]);
   };
 
   const updateRecurring = (id: string, data: Partial<RecurringTransaction>) => {
-    const now = new Date().toISOString();
-    setRawRecurring(prev => prev.map(r => (r.id === id ? {
-      ...r,
-      ...data,
-      paymentMethod: data.paymentMethod ? normalizePaymentMethod(data.paymentMethod) : r.paymentMethod,
-      rev: (r.rev || 1) + 1,
-      updatedAt: now,
-      syncStatus: 'pending',
-    } : r)));
+    const changes = data.paymentMethod
+      ? { ...data, paymentMethod: normalizePaymentMethod(data.paymentMethod) }
+      : data;
+    setRawRecurring(prev => revise(prev, id, changes));
   };
 
-  const deleteRecurring = (id: string) => {
-    const now = new Date().toISOString();
-    setRawRecurring(prev => prev.map(r => (r.id === id ? {
-      ...r,
-      isDeleted: true,
-      rev: (r.rev || 1) + 1,
-      updatedAt: now,
-      syncStatus: 'pending',
-    } : r)));
-  };
+  const deleteRecurring = (id: string) => setRawRecurring(prev => revise(prev, id, { isDeleted: true }));
 
   // Process due recurring transactions and insert them as transactions
   const processDueRecurring = (): number => {
@@ -676,6 +662,7 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
         type: rec.type,
         categoryId: rec.categoryId,
         date: rec.nextDueDate,
+        accountId: rec.accountId,
         paymentMethod: normalizePaymentMethod(rec.paymentMethod),
         notes: rec.notes || 'Auto-generated recurring payment',
         recurringId: rec.id,
@@ -731,53 +718,24 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setFilters(defaultFilters);
   };
 
-  const resetData = () => {
-    const res = resetAllDataToDefault();
-    setRawTransactions(res.transactions);
-    setCategories(res.categories);
-    setPaymentMethods(res.paymentMethods);
-    setRawBudgets(res.budgets);
-    setRawRecurring(res.recurring);
-    setSettings(res.settings);
-  };
-
   const clearData = () => {
     // Soft-delete all active records so multi-device Google Sheets sync propagates the wipe
-    // cleanly without resurrecting rows on the next pull, and mark storage initialized.
-    clearAllData();
+    // cleanly without resurrecting rows on the next pull. Accounts are kept with a balance of 0.
     const now = new Date().toISOString();
-    setRawTransactions(prev =>
-      prev.map(tx =>
-        tx.isDeleted
-          ? tx
-          : { ...tx, isDeleted: true, rev: (tx.rev || 1) + 1, updatedAt: now, syncStatus: 'pending' }
-      )
-    );
-    setRawBudgets(prev =>
-      prev.map(b =>
-        b.isDeleted
-          ? b
-          : { ...b, isDeleted: true, rev: (b.rev || 1) + 1, updatedAt: now, syncStatus: 'pending' }
-      )
-    );
-    setRawRecurring(prev =>
-      prev.map(r =>
-        r.isDeleted
-          ? r
-          : { ...r, isDeleted: true, rev: (r.rev || 1) + 1, updatedAt: now, syncStatus: 'pending' }
-      )
-    );
+    const deleteAll = <T extends SyncMeta>(items: T[]): T[] =>
+      items.map(item =>
+        item.isDeleted
+          ? item
+          : { ...item, isDeleted: true, rev: (item.rev || 1) + 1, updatedAt: now, syncStatus: 'pending' as const }
+      );
+    setRawTransactions(deleteAll);
+    setRawBudgets(deleteAll);
+    setRawRecurring(deleteAll);
+    setRawAccounts(prev => resetOpeningBalances(prev, now));
   };
 
   const exportJSON = () => {
-    const json = exportDataAsJSON();
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `trackwise_backup_${format(new Date(), 'yyyy-MM-dd')}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadJson(createBackup(dataset, settings), `trackwise_backup_${format(new Date(), 'yyyy-MM-dd')}.json`);
   };
 
   const exportCSV = () => {
@@ -785,53 +743,11 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const importJSON = (jsonString: string): boolean => {
-    try {
-      const data = JSON.parse(jsonString);
-      const now = new Date().toISOString();
-      if (Array.isArray(data.transactions)) {
-        const normalized: Transaction[] = data.transactions.map((tx: Transaction) => ({
-          ...tx,
-          paymentMethod: normalizePaymentMethod(tx.paymentMethod),
-          rev: typeof tx.rev === 'number' && tx.rev >= 1 ? tx.rev : 1,
-          updatedAt: tx.updatedAt || tx.createdAt || now,
-          isDeleted: Boolean(tx.isDeleted),
-        }));
-        setRawTransactions(normalized);
-      }
-      if (Array.isArray(data.categories)) {
-        setCategories(data.categories);
-      }
-      if (Array.isArray(data.paymentMethods)) {
-        setPaymentMethods(data.paymentMethods);
-      }
-      if (Array.isArray(data.budgets)) {
-        const normalized: Budget[] = data.budgets.map((b: Budget) => ({
-          ...b,
-          rev: typeof b.rev === 'number' && b.rev >= 1 ? b.rev : 1,
-          updatedAt: b.updatedAt || now,
-          isDeleted: Boolean(b.isDeleted),
-        }));
-        setRawBudgets(normalized);
-      }
-      if (Array.isArray(data.recurring)) {
-        const normalized: RecurringTransaction[] = data.recurring.map((r: RecurringTransaction) => ({
-          ...r,
-          paymentMethod: normalizePaymentMethod(r.paymentMethod),
-          rev: typeof r.rev === 'number' && r.rev >= 1 ? r.rev : 1,
-          updatedAt: r.updatedAt || now,
-          isDeleted: Boolean(r.isDeleted),
-        }));
-        setRawRecurring(normalized);
-      }
-      if (data.settings) {
-        setSettings(data.settings);
-        saveSettings(data.settings);
-      }
-      return true;
-    } catch (err) {
-      console.error('Import failed', err);
-      return false;
-    }
+    const restored = isDataReady ? restoreBackup(jsonString, dataset) : null;
+    if (!restored) return false;
+    setDataset(restored.data);
+    if (restored.settings) setSettings(prev => ({ ...prev, ...restored.settings }));
+    return true;
   };
 
   return (
@@ -842,27 +758,33 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
         paymentMethods,
         budgets,
         recurring,
-        allTransactions: rawTransactions,
-        allBudgets: rawBudgets,
-        allRecurring: rawRecurring,
+        accounts,
+        dataset,
+        applySyncResult,
+        isDataReady,
+        storageError,
         settings,
         filters,
+        periodTransactions,
         filteredTransactions,
         totalIncome,
         totalExpenses,
         netSavings,
         savingsRate,
         topSpendingCategory,
-        upiBalance,
-        cashBalance,
-        filteredUpiBalance,
-        filteredCashBalance,
+        defaultAccount,
+        accountBalances,
+        totalBalance,
+        accountTransactions,
         addTransaction,
         updateTransaction,
         deleteTransaction,
-        setAllTransactions: setRawTransactions,
-        setAllBudgets: setRawBudgets,
-        setAllRecurring: setRawRecurring,
+        moveToAccount,
+        addTransactions,
+        addAccount,
+        updateAccount,
+        setDefaultAccount,
+        deleteAccount,
         addCategory,
         updateCategory,
         deleteCategory,
@@ -881,7 +803,6 @@ export const ExpenseProvider: React.FC<{ children: React.ReactNode }> = ({ child
         isDark,
         setFilters,
         resetFilters,
-        resetData,
         clearData,
         exportJSON,
         exportCSV,

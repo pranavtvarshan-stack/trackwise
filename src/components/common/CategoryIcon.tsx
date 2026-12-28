@@ -1,5 +1,5 @@
 import React from 'react';
-import * as Icons from 'lucide-react';
+import { getIcon } from './iconRegistry';
 
 interface CategoryIconProps {
   name: string;
@@ -14,8 +14,7 @@ export const CategoryIcon: React.FC<CategoryIconProps> = ({
   color, 
   size = 20 
 }) => {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const IconComponent = (Icons as any)[name] || Icons.Tag;
+  const IconComponent = getIcon(name);
   
   return (
     <span 
