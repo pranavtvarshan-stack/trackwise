@@ -1,9 +1,9 @@
 # Project Build & Architecture Document: TrackWise Pro
 
-**Version:** 1.2.0  
+**Version:** 2.0.0  
 **Last Updated:** December 28, 2026  
 **Author / Engineering Team:** TrackWise Pro Development Team  
-**Status:** v1.1.0 deployed for personal use. v1.2.0 (multi-account upgrade and hardening) is built on the `stage-1-hardening` branch but not yet deployed; public launch planned (see Section 8 for open issues)  
+**Status:** v1.1.0 deployed for personal use. v2.0.0 (multi-account upgrade and hardening) is committed on the `stage-1-hardening` branch and not yet deployed to `main` (see Section 8 for open items)  
 
 ---
 
@@ -93,6 +93,7 @@ c:\Users\kitch\OneDrive\Documents\Expense Tracker\
 ├── postcss.config.js                 # PostCSS plugin registration (Tailwind, Autoprefixer)
 ├── PROJECT_DOCS.md                   # Complete Project Build & Architecture Document
 ├── README.md                         # Project introduction and quick-start instructions
+├── TrackWise_Project_Summary.docx    # Pre-Stage-1 project summary & launch research notes
 ├── tailwind.config.js                # Design tokens, color palette, animations, and container specs
 ├── tsconfig.json                     # TypeScript compiler options and strictness rules
 ├── vite.config.ts                    # Vite dev server (port 5173) & Rollup manual chunk splitting
@@ -611,7 +612,7 @@ Structured for zero-configuration continuous deployment on [Vercel](https://verc
   - Accounts, transfers, and automatic migration from the UPI/Cash version.
   - Full Sheets sync, including accounts, custom categories, payment methods and receipts, with protection against manual edits.
   - New CSV import pipeline, legal pages, one-step disconnect, and unit tests.
-- [x] **Stage 1 Hardening** (v1.2.0, not yet deployed):
+- [x] **Stage 1 Hardening** (v2.0.0, on `stage-1-hardening`, not yet deployed to `main`):
   - Payment method and account rules, bulk move, offline launch, and crash recovery with backup.
   - Icon bundle reduced from 780 kB to 34 kB, and GitHub Actions checks.
 - [x] **PWA Optimization & Service Worker**:
